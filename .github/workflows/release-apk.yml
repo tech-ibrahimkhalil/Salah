@@ -1,0 +1,175 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0). Defaults to v<app.json version>.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build & Publish Salah APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            APP_VER="$(node -p "require('./app.json').expo.version")"
+            TAG="v${APP_VER}"
+          fi
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=salah-${TAG}.apk" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prebuild Android native project
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Configure optional release keystore signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Custom release keystore secrets detected — configuring permanent signing."
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > android/app/release.keystore
+            {
+              echo ""
+              echo "MYAPP_UPLOAD_STORE_FILE=release.keystore"
+              echo "MYAPP_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+              echo "MYAPP_UPLOAD_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "MYAPP_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> android/gradle.properties
+
+            node <<'EOF'
+          const fs = require('fs');
+          const file = 'android/app/build.gradle';
+          let src = fs.readFileSync(file, 'utf8');
+
+          const releaseSigningBlock = `        release {
+            if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
+                storeFile file(MYAPP_UPLOAD_STORE_FILE)
+                storePassword MYAPP_UPLOAD_STORE_PASSWORD
+                keyAlias MYAPP_UPLOAD_KEY_ALIAS
+                keyPassword MYAPP_UPLOAD_KEY_PASSWORD
+            }
+        }`;
+
+          if (!src.includes('MYAPP_UPLOAD_STORE_FILE')) {
+            const signingAnchor = /signingConfigs\s*\{/;
+            if (signingAnchor.test(src)) {
+              src = src.replace(signingAnchor, `signingConfigs {\n${releaseSigningBlock}`);
+            } else {
+              throw new Error('Could not find signingConfigs block in android/app/build.gradle');
+            }
+          }
+
+          src = src.replace(
+            /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+)signingConfigs\.debug/,
+            '$1signingConfigs.release'
+          );
+
+          fs.writeFileSync(file, src, 'utf8');
+          console.log('Patched android/app/build.gradle to use signingConfigs.release');
+          EOF
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 secrets not set — using Expo default signing for this build. Configure permanent keystore secrets before shipping updates to existing users."
+          fi
+
+      - name: Tune Gradle JVM settings
+        shell: bash
+        run: |
+          if grep -q '^org\.gradle\.jvmargs=' android/gradle.properties; then
+            sed -i 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
+          else
+            echo 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m' >> android/gradle.properties
+          fi
+
+      - name: Build Android release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare versioned APK asset
+        shell: bash
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk "${{ steps.meta.outputs.apk_name }}"
+          ls -lh "${{ steps.meta.outputs.apk_name }}"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: salah-android-${{ steps.meta.outputs.release_tag }}
+          path: ${{ steps.meta.outputs.apk_name }}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: Salah ${{ steps.meta.outputs.release_tag }}
+          draft: false
+          prerelease: false
+          body: |
+            # Salah — Call for Prayer, Call for Jannah
+
+            **Release ${{ steps.meta.outputs.release_tag }}** (Android APK + App UI Preview PDF)
+
+            ## Key Features
+            - **5 Daily Prayer Times & Adhan**: Offline astronomical calculation (`adhan`), 11 methods, Hanafi/Shafi'i Asr, location picker, and per-waqt manual offset or fixed-time adjustment.
+            - **Adhan Alarm Scheduling**: Exact 7-day scheduling with selectable Muezzin voices (Makkah, Madinah, and more).
+            - **Holy Quran (Arabic, English & Bangla)**: Full 114 Surahs with Uthmani Arabic, Sahih International English, Muhiuddin Khan Bangla, offline starter Surahs, and audio recitation.
+            - **Duas & Azkar**: 33 curated Duas across 8 categories with transliteration, English/Bangla translation, favorites, repeat counter, and spoken audio.
+            - **Illustrated Salah Guide & Prophetic Routine**: Daily Rakat chart, 13-step walkthrough with SVG postures, special prayers (Jumu'ah, Eid, Janazah, Istisqa, Eclipse, Istikhara, and more), and 24-hour Prophetic timeline.
+            - **3D Qibla Compass, 3D Tasbih & Salah Tracker**: Live Qibla bearing/distance, 33-pearl Tasbih counter, calendar prayer logger, Qaza tracker, and Weekly/Monthly/Yearly analytics.
+            - **In-App GitHub Auto-Update**: Checks GitHub Releases and installs updates smoothly inside the app.
+
+            ## Installation & Data Safety (Android)
+            1. Download **`${{ steps.meta.outputs.apk_name }}`** below.
+            2. Open the APK on your Android phone and allow **Install unknown apps** if prompted.
+            3. **Updating from an older release?** Future updates signed with the same release keystore install **in-place** and preserve 100% of your Salah logs, Qaza tracker, custom Adhan adjustments, bookmarks, and settings.
+            4. You can also copy a JSON backup anytime from **Settings → App Updates**.
+
+            ## iOS Note
+            Apple does not allow direct `.ipa` sideloading from GitHub Releases on standard iPhones. iOS users can run Salah via **Expo Go** or the hosted web interface; native TestFlight/App Store builds require an Apple Developer Program account ($99/yr).
+          files: |
+            ${{ steps.meta.outputs.apk_name }}
+            docs/Salah-App-Preview.pdf
