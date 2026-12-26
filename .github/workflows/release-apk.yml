@@ -131,11 +131,32 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare versioned APK asset
+      - name: Prepare versioned APK asset and latest.json manifest
         shell: bash
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk "${{ steps.meta.outputs.apk_name }}"
           ls -lh "${{ steps.meta.outputs.apk_name }}"
+          RELEASE_TAG="${{ steps.meta.outputs.release_tag }}" APK_NAME="${{ steps.meta.outputs.apk_name }}" REPO="${{ github.repository }}" node -e "
+            const fs = require('fs');
+            const pkg = require('./app.json').expo;
+            const tag = process.env.RELEASE_TAG;
+            const apkName = process.env.APK_NAME;
+            const repo = process.env.REPO;
+            const size = fs.statSync(apkName).size;
+            const manifest = {
+              tagName: tag,
+              version: pkg.version,
+              releaseName: 'Salah ' + tag,
+              notes: 'Improved top camera-cutout safe area, seamless splash screen & larger app icon, rate-limit-free update checker, Permissions & Exact Alarm Check, and Free Non-Commercial License.',
+              publishedAt: new Date().toISOString(),
+              htmlUrl: 'https://github.com/' + repo + '/releases/tag/' + tag,
+              apkUrl: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + apkName,
+              apkName,
+              apkSizeBytes: size
+            };
+            fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2));
+            console.log('Generated latest.json:', manifest.tagName, manifest.apkSizeBytes);
+          "
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -178,4 +199,5 @@ jobs:
             Apple does not allow direct `.ipa` sideloading from GitHub Releases on standard iPhones. iOS users can run Salah via **Expo Go** or the hosted web interface; native TestFlight/App Store builds require an Apple Developer Program account ($99/yr).
           files: |
             ${{ steps.meta.outputs.apk_name }}
+            latest.json
             docs/Salah-App-Preview.pdf

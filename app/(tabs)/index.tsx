@@ -7,7 +7,6 @@ import {
   Image,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,6 +17,7 @@ import { HijriCalendarModal } from '@/src/components/HijriCalendarModal';
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LocationPickerModal } from '@/src/components/LocationPickerModal';
 import { PrayerActionModal } from '@/src/components/PrayerActionModal';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSalahLog } from '@/src/context/SalahLogContext';
 import { useSettings } from '@/src/context/SettingsContext';
@@ -157,7 +157,7 @@ export default function SalahHomeScreen() {
   ).length;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
@@ -699,7 +699,7 @@ export default function SalahHomeScreen() {
         calculatedTime={selectedPrayer?.calculatedTime ?? now}
         onClose={() => setSelectedPrayer(null)}
       />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 
@@ -727,7 +727,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     overflow: 'hidden',
     borderWidth: 1.2,
-    backgroundColor: '#113B32',
+    backgroundColor: '#0D352B',
   },
   logoImg: {
     width: '100%',

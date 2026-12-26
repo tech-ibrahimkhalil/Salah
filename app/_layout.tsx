@@ -20,6 +20,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import { AdhanOverlayModal } from '@/src/components/AdhanOverlayModal';
@@ -142,16 +143,18 @@ export default function RootLayout() {
   }
 
   return (
-    <ThemeProvider>
-      <SettingsProvider>
-        <SalahLogProvider>
-          <UpdateProvider>
-            <AudioProvider>
-              <AppShell />
-            </AudioProvider>
-          </UpdateProvider>
-        </SalahLogProvider>
-      </SettingsProvider>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <SettingsProvider>
+          <SalahLogProvider>
+            <UpdateProvider>
+              <AudioProvider>
+                <AppShell />
+              </AudioProvider>
+            </UpdateProvider>
+          </SalahLogProvider>
+        </SettingsProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }

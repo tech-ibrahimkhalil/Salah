@@ -7,7 +7,6 @@ import {
   FlatList,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +16,7 @@ import {
 
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -102,7 +102,7 @@ export default function DuasScreen() {
   const categories: FilterTab[] = ['All', 'Favorites', ...DUA_CATEGORIES];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <FlatList
         data={filteredDuas}
         keyExtractor={(item) => item.id}
@@ -368,7 +368,7 @@ export default function DuasScreen() {
           </View>
         }
       />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 

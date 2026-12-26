@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   FlatList,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +16,7 @@ import {
 import { IslamicPattern, StarMedallion } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { MiniAudioPlayer } from '@/src/components/MiniAudioPlayer';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -114,7 +114,7 @@ export default function SurahReaderScreen() {
     quranTrack?.surahNumber === surahNumber && quranTrack.mode === 'surah' && isPlaying;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer includeBottom style={[styles.safe, { backgroundColor: colors.background }]}>
       {/* Top Navigation Bar */}
       <View
         style={[
@@ -450,7 +450,7 @@ export default function SurahReaderScreen() {
       )}
 
       <MiniAudioPlayer />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 

@@ -3,7 +3,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 
 import { PrayerActionModal } from '@/src/components/PrayerActionModal';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import {
@@ -53,7 +53,7 @@ export function AdhanAdjustModal({ visible, onClose }: AdhanAdjustModalProps) {
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenContainer includeBottom style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View>
             <Text style={[styles.title, { color: colors.text }]}>Adjust Adhan Times</Text>
@@ -144,7 +144,7 @@ export function AdhanAdjustModal({ visible, onClose }: AdhanAdjustModalProps) {
           onClose={() => setEditingPrayer(null)}
           timeOnly
         />
-      </SafeAreaView>
+      </ScreenContainer>
     </Modal>
   );
 }

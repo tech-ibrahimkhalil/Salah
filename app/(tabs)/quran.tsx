@@ -5,7 +5,6 @@ import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +13,7 @@ import {
 } from 'react-native';
 
 import { IslamicPattern, StarMedallion } from '@/src/components/IslamicPattern';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -69,7 +69,7 @@ export default function QuranDirectoryScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <FlatList
         data={filteredSurahs}
         keyExtractor={(item) => String(item.number)}
@@ -294,7 +294,7 @@ export default function QuranDirectoryScreen() {
           </View>
         }
       />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 

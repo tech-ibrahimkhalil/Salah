@@ -6,7 +6,6 @@ import {
   FlatList,
   Modal,
   Pressable,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,6 +13,7 @@ import {
 } from 'react-native';
 
 import { useSettings } from '@/src/context/SettingsContext';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { GLOBAL_CITIES } from '@/src/data/cities';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
@@ -110,7 +110,7 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenContainer includeBottom style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View>
             <Text style={[styles.title, { color: colors.text }]}>Prayer Location</Text>
@@ -258,7 +258,7 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
             );
           }}
         />
-      </SafeAreaView>
+      </ScreenContainer>
     </Modal>
   );
 }

@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { HijriCalendarView } from '@/src/components/HijriCalendarView';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { Fonts, Spacing } from '@/src/theme/colors';
 
@@ -16,7 +17,7 @@ export function HijriCalendarModal({ visible, onClose }: HijriCalendarModalProps
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenContainer includeBottom style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View>
             <Text style={[styles.title, { color: colors.text }]}>Hijri Calendar</Text>
@@ -33,7 +34,7 @@ export function HijriCalendarModal({ visible, onClose }: HijriCalendarModalProps
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <HijriCalendarView />
         </ScrollView>
-      </SafeAreaView>
+      </ScreenContainer>
     </Modal>
   );
 }

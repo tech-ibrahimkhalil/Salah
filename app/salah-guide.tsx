@@ -4,7 +4,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +14,7 @@ import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { MiniAudioPlayer } from '@/src/components/MiniAudioPlayer';
 import { SalahPostureSvg } from '@/src/components/SalahPostureSvg';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -92,7 +92,7 @@ export default function SalahGuideScreen() {
     RAKAT_WALKTHROUGHS.find((r) => r.id === selectedRakatId) ?? RAKAT_WALKTHROUGHS[0];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer includeBottom style={[styles.safe, { backgroundColor: colors.background }]}>
       {/* Sticky Top Header */}
       <View
         style={[
@@ -1041,7 +1041,7 @@ export default function SalahGuideScreen() {
       </ScrollView>
 
       <MiniAudioPlayer />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 

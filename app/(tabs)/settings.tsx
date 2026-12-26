@@ -6,7 +6,6 @@ import {
   Image,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,6 +17,7 @@ import { AdhanAdjustModal } from '@/src/components/AdhanAdjustModal';
 import { DeveloperCard } from '@/src/components/DeveloperCard';
 import { LocationPickerModal } from '@/src/components/LocationPickerModal';
 import { PermissionsCheckCard } from '@/src/components/PermissionsCheckCard';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { APP_VERSION, GITHUB_OWNER, GITHUB_REPO } from '@/src/config/appConfig';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
@@ -111,7 +111,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
@@ -688,9 +688,45 @@ export default function SettingsScreen() {
           </View>
 
           {updateStatusMsg ? (
-            <Text style={[styles.updateFeedback, { color: colors.textSecondary }]}>
-              {updateStatusMsg}
-            </Text>
+            <View
+              style={[
+                styles.updateStatusBanner,
+                {
+                  backgroundColor:
+                    checkStatus === 'available'
+                      ? colors.goldSoft
+                      : checkStatus === 'error'
+                      ? colors.surfaceElevated
+                      : colors.primarySoft,
+                  borderColor:
+                    checkStatus === 'available'
+                      ? colors.goldBorder
+                      : checkStatus === 'error'
+                      ? colors.danger
+                      : colors.primary,
+                },
+              ]}>
+              <Ionicons
+                name={
+                  checkStatus === 'available'
+                    ? 'cloud-download-outline'
+                    : checkStatus === 'error'
+                    ? 'alert-circle-outline'
+                    : 'checkmark-circle'
+                }
+                size={16}
+                color={
+                  checkStatus === 'available'
+                    ? colors.gold
+                    : checkStatus === 'error'
+                    ? colors.danger
+                    : colors.primary
+                }
+              />
+              <Text style={[styles.updateStatusText, { color: colors.text }]}>
+                {updateStatusMsg}
+              </Text>
+            </View>
           ) : null}
 
           <View style={styles.notifActions}>
@@ -758,7 +794,7 @@ export default function SettingsScreen() {
         visible={adjustOpen}
         onClose={() => setAdjustOpen(false)}
       />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 
@@ -904,12 +940,23 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     paddingTop: 4,
   },
-  updateFeedback: {
+  updateStatusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 14,
+    marginTop: 12,
+    marginBottom: -2,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+  },
+  updateStatusText: {
+    flex: 1,
     fontFamily: Fonts.medium,
     fontSize: 12,
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    marginBottom: -4,
+    lineHeight: 17,
   },
   appLogoThumb: {
     width: 38,
@@ -917,7 +964,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     overflow: 'hidden',
     borderWidth: 1,
-    backgroundColor: '#113B32',
+    backgroundColor: '#0D352B',
   },
   appLogoThumbImg: {
     width: '100%',

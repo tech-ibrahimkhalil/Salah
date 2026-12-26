@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 
+import { APP_VERSION } from '@/src/config/appConfig';
 import {
   checkForGitHubUpdate,
   downloadAndInstallUpdate,
@@ -62,7 +63,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     if (outcome.status === 'available') {
       setUpdateInfo(outcome.release);
       setCheckStatus('available');
-      setStatusMessage(`New release ${outcome.release.tagName} is available.`);
+      setStatusMessage(`New version ${outcome.release.tagName} is available to download!`);
       await notifyUpdateAvailable(outcome.release);
       if (!silent) {
         setModalVisible(true);
@@ -71,14 +72,16 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (outcome.status === 'up_to_date') {
+      setUpdateInfo(null);
       setCheckStatus('up_to_date');
-      setStatusMessage('You are on the latest version.');
+      setStatusMessage(`You're up to date! Salah v${APP_VERSION} is already the latest version.`);
       return;
     }
 
     if (outcome.status === 'no_releases') {
+      setUpdateInfo(null);
       setCheckStatus('no_releases');
-      setStatusMessage('No GitHub releases published yet.');
+      setStatusMessage(`No new update available. You're on Salah v${APP_VERSION}.`);
       return;
     }
 

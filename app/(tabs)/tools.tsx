@@ -7,7 +7,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -28,6 +27,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import { HijriCalendarView } from '@/src/components/HijriCalendarView';
+import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -880,7 +880,7 @@ export default function ToolsScreen() {
   }, [tab]);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
@@ -938,7 +938,7 @@ export default function ToolsScreen() {
         {activeTab === 'tasbih' ? <TasbihPanel /> : null}
         {activeTab === 'calendar' ? <HijriCalendarView /> : null}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 

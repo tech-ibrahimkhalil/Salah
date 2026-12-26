@@ -6,8 +6,12 @@ import { Linking, Platform } from 'react-native';
 
 import {
   APP_VERSION,
+  GITHUB_LATEST_MANIFEST_URL,
   GITHUB_LATEST_RELEASE_API,
+  GITHUB_LATEST_RELEASE_WEB_URL,
+  GITHUB_OWNER,
   GITHUB_RELEASES_PAGE,
+  GITHUB_REPO,
 } from '@/src/config/appConfig';
 
 const UPDATE_META_KEY = '@noor_salah_update_meta_v1';
@@ -41,12 +45,10 @@ export type UpdateCheckOutcome =
 
 function normalizeVersion(raw: string): number[] {
   const cleaned = raw.trim().replace(/^v/i, '').split('-')[0].split('+')[0];
-  return cleaned
-    .split('.')
-    .map((part) => {
-      const n = Number.parseInt(part, 10);
-      return Number.isFinite(n) ? n : 0;
-    });
+  return cleaned.split('.').map((part) => {
+    const n = Number.parseInt(part, 10);
+    return Number.isFinite(n) ? n : 0;
+  });
 }
 
 /**
@@ -89,6 +91,34 @@ export async function skipReleaseTag(tagName: string): Promise<void> {
   await saveUpdateMeta({ skippedTag: tagName });
 }
 
+function finalizeRelease(
+  release: GitHubReleaseInfo,
+  force: boolean,
+  skippedTag: string | null
+): UpdateCheckOutcome {
+  if (!release.tagName) {
+    return { status: 'no_releases' };
+  }
+  const version = release.version || release.tagName.replace(/^v/i, '');
+  const isNewer = compareVersions(version, APP_VERSION) > 0;
+  if (!isNewer) {
+    return { status: 'up_to_date', latestTag: release.tagName };
+  }
+  if (!force && skippedTag === release.tagName) {
+    return { status: 'up_to_date', latestTag: release.tagName };
+  }
+  return {
+    status: 'available',
+    release: { ...release, version },
+  };
+}
+
+/**
+ * Checks for updates using a 3-tier resilient strategy:
+ * 1) GitHub Releases CDN `latest.json` (no API rate limit)
+ * 2) GitHub Releases `/releases/latest` web redirect on native (no API rate limit)
+ * 3) GitHub REST API `/releases/latest` fallback
+ */
 export async function checkForGitHubUpdate(options?: {
   force?: boolean;
 }): Promise<UpdateCheckOutcome> {
@@ -99,6 +129,98 @@ export async function checkForGitHubUpdate(options?: {
     return { status: 'throttled' };
   }
 
+  let sawRateLimit = false;
+  let sawNetworkError = false;
+
+  // Tier 1: Zero rate-limit CDN manifest (native only — browsers block CORS on github.com release redirects)
+  if (Platform.OS !== 'web') {
+    try {
+      const res = await fetch(`${GITHUB_LATEST_MANIFEST_URL}?t=${Date.now()}`, {
+        headers: {
+          Accept: 'application/json',
+        },
+      });
+      if (res.ok) {
+        const manifest = (await res.json()) as Partial<GitHubReleaseInfo>;
+        const tagName = (manifest.tagName ?? '').trim();
+        if (tagName) {
+          await saveUpdateMeta({ lastCheckedAt: Date.now() });
+          const apkName = manifest.apkName ?? `salah-${tagName}.apk`;
+          const release: GitHubReleaseInfo = {
+            tagName,
+            version: (manifest.version ?? tagName).replace(/^v/i, ''),
+            releaseName: manifest.releaseName || `Salah ${tagName}`,
+            notes:
+              (manifest.notes ?? '').trim() ||
+              'Performance improvements, bug fixes, and new features.',
+            publishedAt: manifest.publishedAt ?? '',
+            htmlUrl:
+              manifest.htmlUrl ||
+              `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tag/${tagName}`,
+            apkUrl:
+              manifest.apkUrl ??
+              `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tagName}/${apkName}`,
+            apkName,
+            apkSizeBytes: Number(manifest.apkSizeBytes ?? 0),
+          };
+          return finalizeRelease(release, force, meta.skippedTag);
+        }
+      } else if (res.status === 403 || res.status === 429) {
+        sawRateLimit = true;
+      }
+    } catch {
+      sawNetworkError = true;
+    }
+  }
+
+  // Tier 2: Zero rate-limit web redirect check (native only — browsers block CORS on github.com HTML)
+  if (Platform.OS !== 'web') {
+    try {
+      const res = await fetch(GITHUB_LATEST_RELEASE_WEB_URL, {
+        headers: {
+          Accept: 'text/html',
+        },
+      });
+      if (res.ok) {
+        let tagName = '';
+        const urlMatch = res.url?.match(/\/releases\/tag\/([^/?#]+)/i);
+        if (urlMatch?.[1]) {
+          tagName = decodeURIComponent(urlMatch[1]);
+        } else {
+          const html = await res.text();
+          const bodyMatch = html.match(/\/releases\/tag\/(v\d+\.\d+\.\d+[^"'\s/?#]*)/i);
+          if (bodyMatch?.[1]) {
+            tagName = decodeURIComponent(bodyMatch[1]);
+          }
+        }
+        if (tagName) {
+          await saveUpdateMeta({ lastCheckedAt: Date.now() });
+          const apkName = `salah-${tagName}.apk`;
+          const release: GitHubReleaseInfo = {
+            tagName,
+            version: tagName.replace(/^v/i, ''),
+            releaseName: `Salah ${tagName}`,
+            notes: `New release ${tagName} is available on GitHub Releases. Tap Update Now to download and install safely without losing your data.`,
+            publishedAt: '',
+            htmlUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tag/${tagName}`,
+            apkUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tagName}/${apkName}`,
+            apkName,
+            apkSizeBytes: 0,
+          };
+          return finalizeRelease(release, force, meta.skippedTag);
+        }
+      } else if (res.status === 404) {
+        await saveUpdateMeta({ lastCheckedAt: Date.now() });
+        return { status: 'no_releases' };
+      } else if (res.status === 403 || res.status === 429) {
+        sawRateLimit = true;
+      }
+    } catch {
+      sawNetworkError = true;
+    }
+  }
+
+  // Tier 3: GitHub REST API fallback
   try {
     const res = await fetch(GITHUB_LATEST_RELEASE_API, {
       headers: {
@@ -112,10 +234,17 @@ export async function checkForGitHubUpdate(options?: {
       return { status: 'no_releases' };
     }
 
+    if (res.status === 403 || res.status === 429) {
+      return {
+        status: 'error',
+        message: 'Update server is temporarily busy. Please try again in a few minutes.',
+      };
+    }
+
     if (!res.ok) {
       return {
         status: 'error',
-        message: `GitHub returned HTTP ${res.status}.`,
+        message: 'Could not check for updates right now. Please try again later.',
       };
     }
 
@@ -132,19 +261,9 @@ export async function checkForGitHubUpdate(options?: {
       }[];
     };
 
-    const tagName = data.tag_name ?? '';
+    const tagName = (data.tag_name ?? '').trim();
     if (!tagName) {
       return { status: 'no_releases' };
-    }
-
-    const version = tagName.replace(/^v/i, '');
-    const isNewer = compareVersions(version, APP_VERSION) > 0;
-    if (!isNewer) {
-      return { status: 'up_to_date', latestTag: tagName };
-    }
-
-    if (!force && meta.skippedTag === tagName) {
-      return { status: 'up_to_date', latestTag: tagName };
     }
 
     const apkAsset = (data.assets ?? []).find((a) =>
@@ -153,9 +272,11 @@ export async function checkForGitHubUpdate(options?: {
 
     const release: GitHubReleaseInfo = {
       tagName,
-      version,
+      version: tagName.replace(/^v/i, ''),
       releaseName: data.name || `Salah ${tagName}`,
-      notes: (data.body ?? '').trim() || 'Performance improvements, bug fixes, and new features.',
+      notes:
+        (data.body ?? '').trim() ||
+        'Performance improvements, bug fixes, and new features.',
       publishedAt: data.published_at ?? '',
       htmlUrl: data.html_url || GITHUB_RELEASES_PAGE,
       apkUrl: apkAsset?.browser_download_url ?? null,
@@ -163,11 +284,19 @@ export async function checkForGitHubUpdate(options?: {
       apkSizeBytes: apkAsset?.size ?? 0,
     };
 
-    return { status: 'available', release };
+    return finalizeRelease(release, force, meta.skippedTag);
   } catch {
+    if (sawRateLimit) {
+      return {
+        status: 'error',
+        message: 'Update server is temporarily busy. Please try again in a few minutes.',
+      };
+    }
     return {
       status: 'error',
-      message: 'Could not reach GitHub. Check your internet connection.',
+      message: sawNetworkError
+        ? 'Could not check for updates. Please check your internet connection and try again.'
+        : 'Could not check for updates. Please check your internet connection and try again.',
     };
   }
 }
@@ -260,7 +389,6 @@ export async function downloadAndInstallUpdate(
       });
       return { launched: 'installer' };
     } catch {
-      // Fallback (e.g., running inside Expo Go or unknown-sources blocked)
       await Linking.openURL(release.apkUrl || release.htmlUrl).catch(() => {});
       return { launched: 'browser' };
     }
