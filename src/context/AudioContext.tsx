@@ -1,0 +1,576 @@
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Platform } from 'react-native';
+
+import {
+  getMuezzin,
+  getSurahAudioUrl,
+  getVerseAudioUrl,
+} from '@/src/data/audioCatalog';
+import { getSurahMeta } from '@/src/data/surahs';
+import { stopSpeaking } from '@/src/services/speechService';
+import type { MuezzinId, ReciterId } from '@/src/types';
+
+export interface ActiveQuranTrack {
+  mode: 'surah' | 'verse';
+  surahNumber: number;
+  surahName: string;
+  surahArabicName: string;
+  ayahNumber?: number; // 1-based within surah
+  globalAyahNumber?: number;
+  totalAyahs: number;
+  startingGlobalAyah: number;
+  reciterId: ReciterId;
+  autoAdvance: boolean;
+}
+
+export interface ActiveAdhanState {
+  prayerLabel: string;
+  prayerArabic: string;
+  muezzinId: MuezzinId;
+  isPreview: boolean;
+}
+
+interface AudioContextValue {
+  // Quran playback state
+  quranTrack: ActiveQuranTrack | null;
+  isPlaying: boolean;
+  isLoading: boolean;
+  currentTime: number;
+  duration: number;
+  audioError: string | null;
+
+  // Adhan playback state
+  activeAdhan: ActiveAdhanState | null;
+  adhanPlaying: boolean;
+  previewMuezzinId: MuezzinId | null;
+
+  // Controls
+  playSurah: (surahNumber: number, reciterId: ReciterId) => Promise<void>;
+  playVerse: (
+    surahNumber: number,
+    ayahNumber: number,
+    globalAyahNumber: number,
+    reciterId: ReciterId,
+    autoAdvance?: boolean
+  ) => Promise<void>;
+  togglePlayPause: () => void;
+  stopQuran: () => void;
+  nextVerse: () => void;
+  prevVerse: () => void;
+  playAdhan: (options: ActiveAdhanState) => Promise<void>;
+  togglePreviewMuezzin: (muezzinId: MuezzinId) => Promise<void>;
+  stopAdhan: () => void;
+}
+
+const AudioContext = createContext<AudioContextValue | null>(null);
+
+interface PlayerAdapter {
+  play: (source: string | number) => void;
+  pause: () => void;
+  resume: () => void;
+  stop: () => void;
+  setOnStatus: (
+    cb: (status: {
+      playing: boolean;
+      loading: boolean;
+      currentTime: number;
+      duration: number;
+      didFinish: boolean;
+      error: string | null;
+    }) => void
+  ) => void;
+  dispose: () => void;
+}
+
+function createWebAdapter(): PlayerAdapter {
+  let audio: HTMLAudioElement | null = null;
+  let statusCb: ((s: {
+    playing: boolean;
+    loading: boolean;
+    currentTime: number;
+    duration: number;
+    didFinish: boolean;
+    error: string | null;
+  }) => void) | null = null;
+
+  const emit = (overrides?: Partial<{ playing: boolean; loading: boolean; didFinish: boolean; error: string | null }>) => {
+    if (!statusCb) return;
+    statusCb({
+      playing: overrides?.playing ?? (audio ? !audio.paused && !audio.ended : false),
+      loading: overrides?.loading ?? false,
+      currentTime: audio?.currentTime ?? 0,
+      duration: Number.isFinite(audio?.duration) ? audio?.duration ?? 0 : 0,
+      didFinish: overrides?.didFinish ?? false,
+      error: overrides?.error ?? null,
+    });
+  };
+
+  const cleanupAudio = () => {
+    if (audio) {
+      audio.pause();
+      audio.onended = null;
+      audio.ontimeupdate = null;
+      audio.onplaying = null;
+      audio.onpause = null;
+      audio.onwaiting = null;
+      audio.oncanplay = null;
+      audio.onerror = null;
+      audio.src = '';
+      audio = null;
+    }
+  };
+
+  return {
+    play(source) {
+      cleanupAudio();
+      if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+      const src = typeof source === 'string' ? source : '';
+      if (!src) {
+        emit({ playing: false, loading: false, error: 'Audio stream unavailable' });
+        return;
+      }
+      audio = new Audio(src);
+      audio.preload = 'auto';
+      emit({ playing: false, loading: true, error: null });
+
+      audio.onwaiting = () => emit({ loading: true });
+      audio.oncanplay = () => emit({ loading: false });
+      audio.onplaying = () => emit({ playing: true, loading: false, error: null });
+      audio.onpause = () => emit({ playing: false, loading: false });
+      audio.ontimeupdate = () => emit();
+      audio.onended = () => emit({ playing: false, loading: false, didFinish: true });
+      audio.onerror = () =>
+        emit({ playing: false, loading: false, error: 'Unable to load audio stream.' });
+
+      audio.play().catch(() => {
+        emit({
+          playing: false,
+          loading: false,
+          error: 'Tap play to allow audio playback.',
+        });
+      });
+    },
+    pause() {
+      audio?.pause();
+    },
+    resume() {
+      audio?.play().catch(() => {
+        emit({ playing: false, error: 'Tap play to resume audio.' });
+      });
+    },
+    stop() {
+      cleanupAudio();
+      emit({ playing: false, loading: false, error: null });
+    },
+    setOnStatus(cb) {
+      statusCb = cb;
+    },
+    dispose() {
+      cleanupAudio();
+      statusCb = null;
+    },
+  };
+}
+
+function createNativeAdapter(): PlayerAdapter {
+  let player: AudioPlayer | null = null;
+  let subscription: { remove: () => void } | null = null;
+  let statusCb: ((s: {
+    playing: boolean;
+    loading: boolean;
+    currentTime: number;
+    duration: number;
+    didFinish: boolean;
+    error: string | null;
+  }) => void) | null = null;
+
+  const cleanup = () => {
+    try {
+      subscription?.remove();
+    } catch {}
+    subscription = null;
+    try {
+      player?.pause();
+      player?.remove();
+    } catch {}
+    player = null;
+  };
+
+  return {
+    play(source) {
+      cleanup();
+      try {
+        player = createAudioPlayer(source, { updateInterval: 400 });
+        subscription = player.addListener('playbackStatusUpdate', (s) => {
+          statusCb?.({
+            playing: s.playing,
+            loading: s.isBuffering && !s.playing,
+            currentTime: s.currentTime ?? 0,
+            duration: s.duration ?? 0,
+            didFinish: s.didJustFinish ?? false,
+            error: s.error ?? null,
+          });
+        });
+        statusCb?.({
+          playing: false,
+          loading: true,
+          currentTime: 0,
+          duration: 0,
+          didFinish: false,
+          error: null,
+        });
+        player.play();
+      } catch (err) {
+        statusCb?.({
+          playing: false,
+          loading: false,
+          currentTime: 0,
+          duration: 0,
+          didFinish: false,
+          error: err instanceof Error ? err.message : 'Playback error',
+        });
+      }
+    },
+    pause() {
+      try {
+        player?.pause();
+      } catch {}
+    },
+    resume() {
+      try {
+        player?.play();
+      } catch {}
+    },
+    stop() {
+      cleanup();
+      statusCb?.({
+        playing: false,
+        loading: false,
+        currentTime: 0,
+        duration: 0,
+        didFinish: false,
+        error: null,
+      });
+    },
+    setOnStatus(cb) {
+      statusCb = cb;
+    },
+    dispose() {
+      cleanup();
+      statusCb = null;
+    },
+  };
+}
+
+export function AudioProvider({ children }: { children: React.ReactNode }) {
+  const [quranTrack, setQuranTrack] = useState<ActiveQuranTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [audioError, setAudioError] = useState<string | null>(null);
+
+  const [activeAdhan, setActiveAdhan] = useState<ActiveAdhanState | null>(null);
+  const [adhanPlaying, setAdhanPlaying] = useState(false);
+  const [previewMuezzinId, setPreviewMuezzinId] = useState<MuezzinId | null>(null);
+
+  const quranAdapterRef = useRef<PlayerAdapter | null>(null);
+  const adhanAdapterRef = useRef<PlayerAdapter | null>(null);
+  const quranTrackRef = useRef<ActiveQuranTrack | null>(null);
+  quranTrackRef.current = quranTrack;
+
+  const playVerseInternalRef = useRef<
+    ((
+      surahNumber: number,
+      ayahNumber: number,
+      globalAyahNumber: number,
+      reciterId: ReciterId,
+      autoAdvance?: boolean
+    ) => Promise<void>) | null
+  >(null);
+
+  // Configure native audio mode once
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: 'doNotMix',
+      }).catch(() => {});
+    }
+
+    const qAdapter = Platform.OS === 'web' ? createWebAdapter() : createNativeAdapter();
+    const aAdapter = Platform.OS === 'web' ? createWebAdapter() : createNativeAdapter();
+
+    qAdapter.setOnStatus((s) => {
+      setIsPlaying(s.playing);
+      setIsLoading(s.loading);
+      setCurrentTime(s.currentTime);
+      setDuration(s.duration);
+      if (s.error) setAudioError(s.error);
+      if (s.didFinish) {
+        const track = quranTrackRef.current;
+        if (
+          track &&
+          track.mode === 'verse' &&
+          track.autoAdvance &&
+          track.ayahNumber !== undefined &&
+          track.globalAyahNumber !== undefined &&
+          track.ayahNumber < track.totalAyahs
+        ) {
+          playVerseInternalRef.current?.(
+            track.surahNumber,
+            track.ayahNumber + 1,
+            track.globalAyahNumber + 1,
+            track.reciterId,
+            true
+          );
+        } else {
+          setIsPlaying(false);
+        }
+      }
+    });
+
+    aAdapter.setOnStatus((s) => {
+      setAdhanPlaying(s.playing);
+      if (s.didFinish) {
+        setAdhanPlaying(false);
+        setPreviewMuezzinId(null);
+      }
+    });
+
+    quranAdapterRef.current = qAdapter;
+    adhanAdapterRef.current = aAdapter;
+
+    return () => {
+      qAdapter.dispose();
+      aAdapter.dispose();
+    };
+  }, []);
+
+  const stopAdhan = useCallback(() => {
+    adhanAdapterRef.current?.stop();
+    setAdhanPlaying(false);
+    setActiveAdhan(null);
+    setPreviewMuezzinId(null);
+  }, []);
+
+  const stopQuran = useCallback(() => {
+    quranAdapterRef.current?.stop();
+    setIsPlaying(false);
+    setIsLoading(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setAudioError(null);
+    setQuranTrack(null);
+  }, []);
+
+  const playSurah = useCallback(
+    async (surahNumber: number, reciterId: ReciterId) => {
+      const meta = getSurahMeta(surahNumber);
+      if (!meta) return;
+      stopAdhan();
+      stopSpeaking().catch(() => {});
+      setAudioError(null);
+      const track: ActiveQuranTrack = {
+        mode: 'surah',
+        surahNumber: meta.number,
+        surahName: meta.englishName,
+        surahArabicName: meta.name,
+        totalAyahs: meta.numberOfAyahs,
+        startingGlobalAyah: meta.startingGlobalAyah,
+        reciterId,
+        autoAdvance: false,
+      };
+      setQuranTrack(track);
+      setCurrentTime(0);
+      setDuration(0);
+      quranAdapterRef.current?.play(getSurahAudioUrl(reciterId, surahNumber));
+    },
+    [stopAdhan]
+  );
+
+  const playVerse = useCallback(
+    async (
+      surahNumber: number,
+      ayahNumber: number,
+      globalAyahNumber: number,
+      reciterId: ReciterId,
+      autoAdvance = true
+    ) => {
+      const meta = getSurahMeta(surahNumber);
+      if (!meta) return;
+      stopAdhan();
+      stopSpeaking().catch(() => {});
+      setAudioError(null);
+      const track: ActiveQuranTrack = {
+        mode: 'verse',
+        surahNumber: meta.number,
+        surahName: meta.englishName,
+        surahArabicName: meta.name,
+        ayahNumber,
+        globalAyahNumber,
+        totalAyahs: meta.numberOfAyahs,
+        startingGlobalAyah: meta.startingGlobalAyah,
+        reciterId,
+        autoAdvance,
+      };
+      setQuranTrack(track);
+      setCurrentTime(0);
+      setDuration(0);
+      quranAdapterRef.current?.play(getVerseAudioUrl(reciterId, globalAyahNumber));
+    },
+    [stopAdhan]
+  );
+  playVerseInternalRef.current = playVerse;
+
+  const togglePlayPause = useCallback(() => {
+    if (!quranTrack) return;
+    if (isPlaying) {
+      quranAdapterRef.current?.pause();
+    } else {
+      quranAdapterRef.current?.resume();
+    }
+  }, [quranTrack, isPlaying]);
+
+  const nextVerse = useCallback(() => {
+    const track = quranTrackRef.current;
+    if (!track) return;
+    if (
+      track.mode === 'verse' &&
+      track.ayahNumber !== undefined &&
+      track.globalAyahNumber !== undefined &&
+      track.ayahNumber < track.totalAyahs
+    ) {
+      playVerse(
+        track.surahNumber,
+        track.ayahNumber + 1,
+        track.globalAyahNumber + 1,
+        track.reciterId,
+        true
+      );
+    } else if (track.mode === 'surah' && track.surahNumber < 114) {
+      playSurah(track.surahNumber + 1, track.reciterId);
+    }
+  }, [playVerse, playSurah]);
+
+  const prevVerse = useCallback(() => {
+    const track = quranTrackRef.current;
+    if (!track) return;
+    if (
+      track.mode === 'verse' &&
+      track.ayahNumber !== undefined &&
+      track.globalAyahNumber !== undefined &&
+      track.ayahNumber > 1
+    ) {
+      playVerse(
+        track.surahNumber,
+        track.ayahNumber - 1,
+        track.globalAyahNumber - 1,
+        track.reciterId,
+        true
+      );
+    } else if (track.mode === 'surah' && track.surahNumber > 1) {
+      playSurah(track.surahNumber - 1, track.reciterId);
+    }
+  }, [playVerse, playSurah]);
+
+  const playAdhan = useCallback(
+    async (options: ActiveAdhanState) => {
+      // Pause Quran if running
+      quranAdapterRef.current?.pause();
+      stopSpeaking().catch(() => {});
+      setActiveAdhan(options);
+      setPreviewMuezzinId(options.isPreview ? options.muezzinId : null);
+
+      const muezzin = getMuezzin(options.muezzinId);
+      const source: string | number =
+        Platform.OS !== 'web' && muezzin.localAsset
+          ? muezzin.localAsset
+          : muezzin.streamUrl;
+      adhanAdapterRef.current?.play(source);
+    },
+    []
+  );
+
+  const togglePreviewMuezzin = useCallback(
+    async (muezzinId: MuezzinId) => {
+      if (previewMuezzinId === muezzinId && adhanPlaying) {
+        stopAdhan();
+        return;
+      }
+      quranAdapterRef.current?.pause();
+      setActiveAdhan(null); // inline preview without modal overlay
+      setPreviewMuezzinId(muezzinId);
+      const muezzin = getMuezzin(muezzinId);
+      const source: string | number =
+        Platform.OS !== 'web' && muezzin.localAsset
+          ? muezzin.localAsset
+          : muezzin.streamUrl;
+      adhanAdapterRef.current?.play(source);
+    },
+    [previewMuezzinId, adhanPlaying, stopAdhan]
+  );
+
+  const value = useMemo<AudioContextValue>(
+    () => ({
+      quranTrack,
+      isPlaying,
+      isLoading,
+      currentTime,
+      duration,
+      audioError,
+      activeAdhan,
+      adhanPlaying,
+      previewMuezzinId,
+      playSurah,
+      playVerse,
+      togglePlayPause,
+      stopQuran,
+      nextVerse,
+      prevVerse,
+      playAdhan,
+      togglePreviewMuezzin,
+      stopAdhan,
+    }),
+    [
+      quranTrack,
+      isPlaying,
+      isLoading,
+      currentTime,
+      duration,
+      audioError,
+      activeAdhan,
+      adhanPlaying,
+      previewMuezzinId,
+      playSurah,
+      playVerse,
+      togglePlayPause,
+      stopQuran,
+      nextVerse,
+      prevVerse,
+      playAdhan,
+      togglePreviewMuezzin,
+      stopAdhan,
+    ]
+  );
+
+  return <AudioContext.Provider value={value}>{children}</AudioContext.Provider>;
+}
+
+export function useAudio(): AudioContextValue {
+  const ctx = useContext(AudioContext);
+  if (!ctx) {
+    throw new Error('useAudio must be used within AudioProvider');
+  }
+  return ctx;
+}

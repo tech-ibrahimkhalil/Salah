@@ -1,0 +1,205 @@
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+
+import { getMuezzin } from '@/src/data/audioCatalog';
+import { getAdjustedPrayerTimesForDate, PRAYER_META } from '@/src/services/prayerService';
+import type { AppSettings, FardPrayerName, MuezzinId } from '@/src/types';
+
+export const ADHAN_CHANNEL_MAKKAH = 'adhan-makkah';
+export const ADHAN_CHANNEL_MADINAH = 'adhan-madinah';
+export const VIBRATE_CHANNEL = 'prayer-vibrate';
+
+const FARD_PRAYERS: FardPrayerName[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+
+const PRAYER_ARABIC_CALL: Record<FardPrayerName, string> = {
+  fajr: 'As-salatu khayrun minan-nawm — Prayer is better than sleep.',
+  dhuhr: 'Hayya ‘alas-Salah — Come to prayer.',
+  asr: 'Hayya ‘alal-Falah — Come to success.',
+  maghrib: 'Allahu Akbar — Time to pray Maghrib.',
+  isha: 'Allahu Akbar — Time to pray Isha.',
+};
+
+// Foreground notification handler
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
+
+export async function ensureNotificationChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+
+  try {
+    await Notifications.setNotificationChannelAsync(ADHAN_CHANNEL_MAKKAH, {
+      name: 'Adhan Alerts (Makkah)',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'adhan_makkah.mp3',
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: '#C49A22',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(ADHAN_CHANNEL_MADINAH, {
+      name: 'Adhan Alerts (Madinah)',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'adhan_madinah.mp3',
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: '#C49A22',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(VIBRATE_CHANNEL, {
+      name: 'Prayer Reminders (Vibrate)',
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: null,
+      vibrationPattern: [0, 250, 150, 250],
+      lightColor: '#064E3B',
+      enableVibrate: true,
+    });
+  } catch (err) {
+    console.warn('Could not configure notification channels:', err);
+  }
+}
+
+export async function requestNotificationPermissions(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+
+  try {
+    await ensureNotificationChannels();
+    const existing = await Notifications.getPermissionsAsync();
+    if (existing.granted) return true;
+    const requested = await Notifications.requestPermissionsAsync();
+    return requested.granted;
+  } catch (err) {
+    console.warn('Notification permission check failed:', err);
+    return false;
+  }
+}
+
+export async function scheduleWeeklyAdhanNotifications(
+  settings: AppSettings
+): Promise<{ scheduled: number; permissionGranted: boolean }> {
+  if (Platform.OS === 'web') {
+    return { scheduled: 0, permissionGranted: false };
+  }
+
+  try {
+    const granted = await requestNotificationPermissions();
+    if (!granted) {
+      return { scheduled: 0, permissionGranted: false };
+    }
+
+    await Notifications.cancelAllScheduledNotificationsAsync();
+
+    const muezzin = getMuezzin(settings.muezzin);
+    const channelId =
+      settings.muezzin === 'madinah' || settings.muezzin === 'alafasy'
+        ? ADHAN_CHANNEL_MADINAH
+        : ADHAN_CHANNEL_MAKKAH;
+
+    const now = new Date();
+    let scheduled = 0;
+
+    // Schedule next 7 days (max ~35 notifications, well below iOS's 64 limit)
+    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+      const targetDate = new Date(now);
+      targetDate.setDate(now.getDate() + dayOffset);
+      const times = getAdjustedPrayerTimesForDate(
+        settings.location,
+        targetDate,
+        settings.calculationMethod,
+        settings.madhab,
+        settings.prayerAdjustments
+      );
+
+      for (const prayerKey of FARD_PRAYERS) {
+        const mode = settings.prayerAlerts[prayerKey];
+        if (mode === 'silent') continue;
+
+        const prayerTime = times[prayerKey];
+        if (prayerTime.getTime() <= now.getTime() + 5000) continue;
+
+        const isAdhan = mode === 'adhan';
+        const meta = PRAYER_META[prayerKey];
+
+        await Notifications.scheduleNotificationAsync({
+          identifier: `salah-${prayerKey}-${dayOffset}`,
+          content: {
+            title: `Time for ${meta.label} (${meta.arabic})`,
+            body: `${settings.location.city} • ${PRAYER_ARABIC_CALL[prayerKey]}`,
+            sound: isAdhan ? muezzin.iosSoundFile ?? 'default' : false,
+            priority: Notifications.AndroidNotificationPriority.MAX,
+            color: '#064E3B',
+            data: {
+              type: 'prayer_adhan',
+              prayer: prayerKey,
+              muezzin: settings.muezzin,
+              mode,
+            },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: prayerTime,
+            channelId: isAdhan ? channelId : VIBRATE_CHANNEL,
+            delivery: Platform.OS === 'android' ? 'alarmClock' : undefined,
+          },
+        });
+        scheduled++;
+      }
+    }
+
+    return { scheduled, permissionGranted: true };
+  } catch (err) {
+    console.warn('Failed to schedule Adhan notifications:', err);
+    return { scheduled: 0, permissionGranted: false };
+  }
+}
+
+export async function scheduleTestAdhanNotification(muezzinId: MuezzinId): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+
+  try {
+    const granted = await requestNotificationPermissions();
+    if (!granted) return false;
+
+    const muezzin = getMuezzin(muezzinId);
+    const channelId =
+      muezzinId === 'madinah' || muezzinId === 'alafasy'
+        ? ADHAN_CHANNEL_MADINAH
+        : ADHAN_CHANNEL_MAKKAH;
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: `salah-test-${Date.now()}`,
+      content: {
+        title: 'Salah • Test Adhan Alert',
+        body: `Hayya ‘alas-Salah — Muezzin: ${muezzin.name}`,
+        sound: muezzin.iosSoundFile ?? 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        color: '#064E3B',
+        data: {
+          type: 'prayer_adhan',
+          prayer: 'fajr',
+          muezzin: muezzinId,
+          mode: 'adhan',
+          isTest: true,
+        },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 5,
+        channelId,
+      },
+    });
+    return true;
+  } catch (err) {
+    console.warn('Failed to schedule test notification:', err);
+    return false;
+  }
+}

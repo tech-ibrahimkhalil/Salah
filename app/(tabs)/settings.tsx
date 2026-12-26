@@ -1,0 +1,948 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+
+import { AdhanAdjustModal } from '@/src/components/AdhanAdjustModal';
+import { DeveloperCard } from '@/src/components/DeveloperCard';
+import { LocationPickerModal } from '@/src/components/LocationPickerModal';
+import { APP_VERSION, GITHUB_OWNER, GITHUB_REPO } from '@/src/config/appConfig';
+import { useAudio } from '@/src/context/AudioContext';
+import { useSettings } from '@/src/context/SettingsContext';
+import { useAppTheme } from '@/src/context/ThemeContext';
+import { useUpdate } from '@/src/context/UpdateContext';
+import { MUEZZINS, RECITERS } from '@/src/data/audioCatalog';
+import { scheduleTestAdhanNotification } from '@/src/services/notificationService';
+import { CALCULATION_METHODS, FARD_PRAYERS, PRAYER_META } from '@/src/services/prayerService';
+import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranService';
+import { exportUserDataBackup } from '@/src/services/updateService';
+import { Fonts, Radii, Spacing } from '@/src/theme/colors';
+import type { FardPrayerName, PrayerAlertMode, ThemeMode, TranslationLanguage } from '@/src/types';
+
+export default function SettingsScreen() {
+  const { colors, themeMode, setThemeMode } = useAppTheme();
+  const {
+    settings,
+    scheduledCount,
+    setCalculationMethod,
+    setMadhab,
+    setMuezzin,
+    setPrayerAlert,
+    setDefaultReciter,
+    setArabicFontSize,
+    setShowTranslation,
+    setTranslationLanguage,
+    rescheduleAdhanNotifications,
+  } = useSettings();
+  const { previewMuezzinId, adhanPlaying, togglePreviewMuezzin, stopAdhan } = useAudio();
+  const { updateInfo, checkStatus, statusMessage: updateStatusMsg, checkNow, openUpdateModal } =
+    useUpdate();
+
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [cachedSurahs, setCachedSurahs] = useState(0);
+
+  const handleCopyBackup = async () => {
+    try {
+      const json = await exportUserDataBackup();
+      await Clipboard.setStringAsync(json);
+      flashStatus('Data backup copied to clipboard (Salah logs, Qaza, custom Adhan times & settings).');
+    } catch {
+      flashStatus('Could not export backup right now.');
+    }
+  };
+
+  const customAdjustedCount = FARD_PRAYERS.filter(
+    (p) => settings.prayerAdjustments[p]?.mode !== 'auto'
+  ).length;
+
+  useEffect(() => {
+    getCachedSurahCount().then(setCachedSurahs).catch(() => {});
+  }, []);
+
+  const flashStatus = (msg: string) => {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage((prev) => (prev === msg ? null : prev)), 4000);
+  };
+
+  const handleTestNotification = async () => {
+    if (Platform.OS === 'web') {
+      flashStatus('Native Adhan notifications run on Android/iOS. Use the Play buttons above to preview Adhan audio on web.');
+      return;
+    }
+    const ok = await scheduleTestAdhanNotification(settings.muezzin);
+    flashStatus(
+      ok
+        ? 'Test Adhan notification scheduled! It will arrive in 5 seconds.'
+        : 'Please allow notifications in device settings to test Adhan alerts.'
+    );
+  };
+
+  const handleReschedule = async () => {
+    if (Platform.OS === 'web') {
+      flashStatus('7-day native Adhan scheduling runs automatically on Android & iOS.');
+      return;
+    }
+    const res = await rescheduleAdhanNotifications();
+    flashStatus(
+      res.permissionGranted
+        ? `Scheduled ${res.scheduled} prayer alerts for the next 7 days.`
+        : 'Notification permission not granted.'
+    );
+  };
+
+  const handleClearCache = async () => {
+    const removed = await clearSurahCache();
+    setCachedSurahs(0);
+    flashStatus(`Cleared ${removed} cached Surah${removed === 1 ? '' : 's'}.`);
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}>
+        <Text style={[styles.pageTitle, { color: colors.text }]}>Settings</Text>
+        <Text style={[styles.pageSub, { color: colors.textMuted }]}>
+          Adhan studio, prayer calculation & reading preferences
+        </Text>
+
+        {statusMessage ? (
+          <View
+            style={[
+              styles.toast,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+            ]}>
+            <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+            <Text style={[styles.toastText, { color: colors.text }]}>
+              {statusMessage}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Muezzin Adhan Studio */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          MUEZZIN ADHAN VOICE
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          {MUEZZINS.map((m, idx) => {
+            const selected = settings.muezzin === m.id;
+            const previewing = previewMuezzinId === m.id && adhanPlaying;
+            return (
+              <View
+                key={m.id}
+                style={[
+                  styles.row,
+                  idx < MUEZZINS.length - 1 && {
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.borderSubtle,
+                  },
+                ]}>
+                <Pressable
+                  onPress={() => setMuezzin(m.id)}
+                  style={styles.rowLeft}>
+                  <Ionicons
+                    name={selected ? 'radio-button-on' : 'radio-button-off'}
+                    size={21}
+                    color={selected ? colors.primary : colors.textMuted}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: colors.text }]}>
+                      {m.name}
+                    </Text>
+                    <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                      {m.origin}
+                    </Text>
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => togglePreviewMuezzin(m.id)}
+                  style={[
+                    styles.previewPill,
+                    {
+                      backgroundColor: previewing
+                        ? colors.gold
+                        : colors.primarySoft,
+                    },
+                  ]}>
+                  <Ionicons
+                    name={previewing ? 'stop' : 'play'}
+                    size={13}
+                    color={previewing ? '#043528' : colors.primary}
+                  />
+                  <Text
+                    style={{
+                      fontFamily: Fonts.semiBold,
+                      fontSize: 11,
+                      color: previewing ? '#043528' : colors.primary,
+                    }}>
+                    {previewing ? 'Stop' : 'Play'}
+                  </Text>
+                </Pressable>
+              </View>
+            );
+          })}
+          {previewMuezzinId && adhanPlaying ? (
+            <Pressable
+              onPress={stopAdhan}
+              style={[styles.stopAllBar, { backgroundColor: colors.goldSoft }]}>
+              <Text style={[styles.stopAllText, { color: colors.text }]}>
+                Playing Adhan preview — tap to stop
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* 5x Prayer Alert Controls */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          5 DAILY PRAYER ALERTS
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          {FARD_PRAYERS.map((prayer, idx) => {
+            const current = settings.prayerAlerts[prayer];
+            return (
+              <View
+                key={prayer}
+                style={[
+                  styles.alertRow,
+                  idx < FARD_PRAYERS.length - 1 && {
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.borderSubtle,
+                  },
+                ]}>
+                <View>
+                  <Text style={[styles.rowTitle, { color: colors.text }]}>
+                    {PRAYER_META[prayer].label}
+                  </Text>
+                  <Text style={[styles.arabicMini, { color: colors.textMuted }]}>
+                    {PRAYER_META[prayer].arabic}
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.modeSeg,
+                    { backgroundColor: colors.surfaceElevated },
+                  ]}>
+                  {(['adhan', 'vibrate', 'silent'] as PrayerAlertMode[]).map((mode) => {
+                    const active = current === mode;
+                    return (
+                      <Pressable
+                        key={mode}
+                        onPress={() => setPrayerAlert(prayer, mode)}
+                        style={[
+                          styles.modeBtn,
+                          active && { backgroundColor: colors.primary },
+                        ]}>
+                        <Text
+                          style={{
+                            fontFamily: Fonts.semiBold,
+                            fontSize: 11,
+                            color: active ? '#FAF6EE' : colors.textSecondary,
+                            textTransform: 'capitalize',
+                          }}>
+                          {mode}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            );
+          })}
+
+          <View style={styles.notifActions}>
+            <Pressable
+              onPress={handleTestNotification}
+              style={[styles.actionBtn, { backgroundColor: colors.primary }]}>
+              <Ionicons name="notifications-outline" size={16} color={colors.goldBright} />
+              <Text style={styles.actionBtnText}>Test Adhan (5s)</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleReschedule}
+              style={[
+                styles.actionBtn,
+                { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder, borderWidth: 1 },
+              ]}>
+              <Ionicons name="refresh" size={16} color={colors.gold} />
+              <Text style={[styles.actionBtnText, { color: colors.text }]}>
+                Reschedule 7 Days
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={[styles.notifNote, { color: colors.textMuted }]}>
+            {Platform.OS === 'web'
+              ? 'On Android/iOS, Salah schedules 7 days of exact prayer notifications with bundled Makkah & Madinah Adhan sounds. Full custom notification sounds activate in standalone/development builds.'
+              : `${scheduledCount} upcoming prayer alerts scheduled. Custom Adhan MP3 notification sounds require a standalone/EAS build; Expo Go plays the default alert sound while in-app triggers play the full Adhan.`}
+          </Text>
+        </View>
+
+        {/* Location & Calculation */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          LOCATION & CALCULATION
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <Pressable
+            onPress={() => setLocationOpen(true)}
+            style={[
+              styles.row,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={styles.rowLeft}>
+              <Ionicons name="location" size={20} color={colors.gold} />
+              <View>
+                <Text style={[styles.rowTitle, { color: colors.text }]}>
+                  {settings.location.city}, {settings.location.country}
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                  {settings.location.latitude.toFixed(3)}°,{' '}
+                  {settings.location.longitude.toFixed(3)}° ({settings.location.source.toUpperCase()})
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setAdjustOpen(true)}
+            style={[
+              styles.row,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={styles.rowLeft}>
+              <Ionicons name="time-outline" size={20} color={colors.primary} />
+              <View>
+                <Text style={[styles.rowTitle, { color: colors.text }]}>
+                  Adjust Adhan Times
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                  {customAdjustedCount > 0
+                    ? `${customAdjustedCount} prayer${customAdjustedCount === 1 ? '' : 's'} customized for your Masjid`
+                    : 'All prayers using automatic calculation'}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
+
+          {/* Madhab Selector */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                Asr School (Madhab)
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                Standard vs Hanafi shadow ratio
+              </Text>
+            </View>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {(['shafi', 'hanafi'] as const).map((m) => {
+                const active = settings.madhab === m;
+                return (
+                  <Pressable
+                    key={m}
+                    onPress={() => setMadhab(m)}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 11,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {m === 'shafi' ? 'Shafi‘i' : 'Hanafi'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Calculation Method List */}
+          <View style={styles.methodWrap}>
+            <Text style={[styles.rowTitle, { color: colors.text, marginBottom: 6 }]}>
+              Calculation Method
+            </Text>
+            <View style={styles.methodGrid}>
+              {CALCULATION_METHODS.map((m) => {
+                const active = settings.calculationMethod === m.key;
+                return (
+                  <Pressable
+                    key={m.key}
+                    onPress={() => setCalculationMethod(m.key)}
+                    style={[
+                      styles.methodPill,
+                      {
+                        backgroundColor: active
+                          ? colors.primary
+                          : colors.surfaceElevated,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 12,
+                        color: active ? '#FAF6EE' : colors.text,
+                      }}>
+                      {m.key === 'MuslimWorldLeague'
+                        ? 'MWL'
+                        : m.key === 'NorthAmerica'
+                        ? 'ISNA'
+                        : m.key === 'UmmAlQura'
+                        ? 'Umm al-Qura'
+                        : m.key}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* Appearance Theme */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          APPEARANCE
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border, padding: 14 },
+          ]}>
+          <Text style={[styles.rowTitle, { color: colors.text, marginBottom: 10 }]}>
+            Emerald & Gold Theme
+          </Text>
+          <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+            {(
+              [
+                { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
+                { key: 'light', label: 'Parchment', icon: 'sunny-outline' },
+                { key: 'dark', label: 'Night', icon: 'moon-outline' },
+              ] as {
+                key: ThemeMode;
+                label: string;
+                icon: React.ComponentProps<typeof Ionicons>['name'];
+              }[]
+            ).map((t) => {
+              const active = themeMode === t.key;
+              return (
+                <Pressable
+                  key={t.key}
+                  onPress={() => setThemeMode(t.key)}
+                  style={[
+                    styles.themeBtn,
+                    active && { backgroundColor: colors.primary },
+                  ]}>
+                  <Ionicons
+                    name={t.icon}
+                    size={14}
+                    color={active ? '#F2D67B' : colors.textSecondary}
+                  />
+                  <Text
+                    style={{
+                      fontFamily: Fonts.semiBold,
+                      fontSize: 12,
+                      color: active ? '#FAF6EE' : colors.textSecondary,
+                    }}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Quran Defaults & Offline Cache */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          QURAN & STORAGE
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>
+              Show Translation
+            </Text>
+            <Switch
+              value={settings.showTranslation}
+              onValueChange={setShowTranslation}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>
+              Translation Language
+            </Text>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {(
+                [
+                  { key: 'en', label: 'English' },
+                  { key: 'bn', label: 'বাংলা' },
+                  { key: 'both', label: 'Both' },
+                ] as { key: TranslationLanguage; label: string }[]
+              ).map((opt) => {
+                const active = settings.translationLanguage === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setTranslationLanguage(opt.key)}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily:
+                          opt.key === 'bn' ? Fonts.banglaSemiBold : Fonts.semiBold,
+                        fontSize: 11,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>
+              Arabic Font Size ({settings.arabicFontSize}px)
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={() => setArabicFontSize(settings.arabicFontSize - 2)}
+                style={[styles.stepBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <Text style={[styles.stepText, { color: colors.text }]}>A-</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setArabicFontSize(settings.arabicFontSize + 2)}
+                style={[styles.stepBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <Text style={[styles.stepText, { color: colors.text }]}>A+</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.methodWrap,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <Text style={[styles.rowTitle, { color: colors.text, marginBottom: 6 }]}>
+              Default Qari (Reciter)
+            </Text>
+            <View style={styles.methodGrid}>
+              {RECITERS.map((r) => {
+                const active = settings.defaultReciter === r.id;
+                return (
+                  <Pressable
+                    key={r.id}
+                    onPress={() => setDefaultReciter(r.id)}
+                    style={[
+                      styles.methodPill,
+                      {
+                        backgroundColor: active
+                          ? colors.primary
+                          : colors.surfaceElevated,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 11,
+                        color: active ? '#FAF6EE' : colors.text,
+                      }}>
+                      {r.name.split(' ').slice(-1)[0]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <Pressable onPress={handleClearCache} style={styles.row}>
+            <View style={styles.rowLeft}>
+              <Ionicons name="folder-open-outline" size={20} color={colors.textSecondary} />
+              <View>
+                <Text style={[styles.rowTitle, { color: colors.text }]}>
+                  Clear Offline Surah Cache
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                  {cachedSurahs} Surah{cachedSurahs === 1 ? '' : 's'} currently cached for offline reading
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+          </Pressable>
+        </View>
+
+        {/* App Updates & Data Backup */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          APP UPDATES & DATA BACKUP
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: updateInfo ? colors.gold : colors.border },
+          ]}>
+          <View
+            style={[
+              styles.row,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={styles.rowLeft}>
+              <View style={[styles.appLogoThumb, { borderColor: colors.goldBorder }]}>
+                <Image
+                  source={require('../../assets/images/icon.png')}
+                  style={styles.appLogoThumbImg}
+                  resizeMode="cover"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: colors.text }]}>
+                  Salah v{APP_VERSION}
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                  {GITHUB_OWNER}/{GITHUB_REPO}
+                </Text>
+              </View>
+            </View>
+            <View
+              style={[
+                styles.previewPill,
+                {
+                  backgroundColor: updateInfo
+                    ? colors.goldSoft
+                    : colors.primarySoft,
+                },
+              ]}>
+              <Text
+                style={{
+                  fontFamily: Fonts.bold,
+                  fontSize: 10,
+                  color: updateInfo ? colors.gold : colors.primary,
+                }}>
+                {updateInfo
+                  ? `${updateInfo.tagName} New`
+                  : checkStatus === 'up_to_date'
+                  ? 'Up to date'
+                  : 'GitHub'}
+              </Text>
+            </View>
+          </View>
+
+          {updateStatusMsg ? (
+            <Text style={[styles.updateFeedback, { color: colors.textSecondary }]}>
+              {updateStatusMsg}
+            </Text>
+          ) : null}
+
+          <View style={styles.notifActions}>
+            <Pressable
+              onPress={() => (updateInfo ? openUpdateModal() : checkNow(false))}
+              disabled={checkStatus === 'checking'}
+              style={[styles.actionBtn, { backgroundColor: colors.primary }]}>
+              {checkStatus === 'checking' ? (
+                <ActivityIndicator size="small" color="#F2D67B" />
+              ) : (
+                <Ionicons
+                  name={updateInfo ? 'cloud-download-outline' : 'refresh'}
+                  size={15}
+                  color={colors.goldBright}
+                />
+              )}
+              <Text style={styles.actionBtnText}>
+                {checkStatus === 'checking'
+                  ? 'Checking...'
+                  : updateInfo
+                  ? `Update to ${updateInfo.tagName}`
+                  : 'Check for Updates'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleCopyBackup}
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: colors.goldSoft,
+                  borderColor: colors.goldBorder,
+                  borderWidth: 1,
+                },
+              ]}>
+              <Ionicons name="shield-checkmark-outline" size={15} color={colors.gold} />
+              <Text style={[styles.actionBtnText, { color: colors.text }]}>
+                Copy Backup
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={[styles.notifNote, { color: colors.textMuted }]}>
+            Updates install in-place using the same app signature, keeping all your Salah
+            logs, Qaza records, custom Adhan times & bookmarks safe.
+          </Text>
+        </View>
+
+        {/* Developer Card */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          DEVELOPER
+        </Text>
+        <DeveloperCard />
+
+        <Text style={[styles.footerCredit, { color: colors.textMuted }]}>
+          Salah v1.0.0 • Call for Salah, Call for Jannah
+        </Text>
+      </ScrollView>
+
+      <LocationPickerModal
+        visible={locationOpen}
+        onClose={() => setLocationOpen(false)}
+      />
+      <AdhanAdjustModal
+        visible={adjustOpen}
+        onClose={() => setAdjustOpen(false)}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  scrollContent: {
+    padding: Spacing.lg,
+    paddingBottom: 36,
+    gap: 12,
+  },
+  pageTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 25,
+  },
+  pageSub: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    marginTop: -8,
+  },
+  toast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+  },
+  toastText: {
+    flex: 1,
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  sectionHeader: {
+    fontFamily: Fonts.bold,
+    fontSize: 11,
+    letterSpacing: 1.1,
+    marginTop: 6,
+    marginBottom: -4,
+  },
+  card: {
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 10,
+  },
+  rowLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rowTitle: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+  },
+  rowSub: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    marginTop: 1,
+  },
+  arabicMini: {
+    fontFamily: Fonts.arabic,
+    fontSize: 14,
+    marginTop: -2,
+  },
+  previewPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: Radii.pill,
+  },
+  stopAllBar: {
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  stopAllText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
+  },
+  alertRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 10,
+  },
+  modeSeg: {
+    flexDirection: 'row',
+    borderRadius: Radii.md,
+    padding: 3,
+    gap: 2,
+  },
+  modeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.sm,
+  },
+  themeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: Radii.sm,
+  },
+  notifActions: {
+    flexDirection: 'row',
+    gap: 8,
+    padding: 14,
+    paddingBottom: 6,
+  },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: Radii.lg,
+  },
+  actionBtnText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 12,
+    color: '#FAF6EE',
+  },
+  notifNote: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    lineHeight: 16,
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    paddingTop: 4,
+  },
+  updateFeedback: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    marginBottom: -4,
+  },
+  appLogoThumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    overflow: 'hidden',
+    borderWidth: 1,
+    backgroundColor: '#113B32',
+  },
+  appLogoThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  methodWrap: {
+    padding: 14,
+  },
+  methodGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  methodPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  stepBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radii.md,
+  },
+  stepText: {
+    fontFamily: Fonts.bold,
+    fontSize: 13,
+  },
+  footerCredit: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+});

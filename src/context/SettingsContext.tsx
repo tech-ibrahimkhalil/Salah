@@ -1,0 +1,342 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+
+import { DEFAULT_LOCATION } from '@/src/data/cities';
+import { scheduleWeeklyAdhanNotifications } from '@/src/services/notificationService';
+import { DEFAULT_PRAYER_ADJUSTMENTS } from '@/src/services/prayerService';
+import type {
+  AppSettings,
+  BookmarkItem,
+  CalculationMethodKey,
+  FardPrayerName,
+  LastReadState,
+  MadhabKey,
+  MuezzinId,
+  PrayerAlertMode,
+  PrayerTimeAdjustment,
+  ReciterId,
+  TasbihState,
+  TranslationLanguage,
+  UserLocation,
+} from '@/src/types';
+
+const SETTINGS_STORAGE_KEY = '@noor_salah_settings_v1';
+
+const DEFAULT_SETTINGS: AppSettings = {
+  location: DEFAULT_LOCATION,
+  calculationMethod: 'Karachi',
+  madhab: 'hanafi',
+  muezzin: 'makkah',
+  prayerAlerts: {
+    fajr: 'adhan',
+    dhuhr: 'adhan',
+    asr: 'adhan',
+    maghrib: 'adhan',
+    isha: 'adhan',
+  },
+  prayerAdjustments: DEFAULT_PRAYER_ADJUSTMENTS,
+  defaultReciter: 'alafasy',
+  arabicFontSize: 28,
+  showTranslation: true,
+  translationLanguage: 'en',
+  bookmarks: [],
+  lastRead: null,
+  favoriteDuas: [],
+  tasbih: {
+    presetId: 'subhanallah',
+    count: 0,
+    rounds: 0,
+    total: 0,
+  },
+};
+
+interface SettingsContextValue {
+  settings: AppSettings;
+  hydrated: boolean;
+  scheduledCount: number;
+  notificationPermission: boolean | null;
+  setLocation: (location: UserLocation, recommendedMethod?: CalculationMethodKey) => void;
+  setCalculationMethod: (method: CalculationMethodKey) => void;
+  setMadhab: (madhab: MadhabKey) => void;
+  setMuezzin: (muezzin: MuezzinId) => void;
+  setPrayerAlert: (prayer: FardPrayerName, mode: PrayerAlertMode) => void;
+  cyclePrayerAlert: (prayer: FardPrayerName) => void;
+  setPrayerAdjustment: (prayer: FardPrayerName, adjustment: PrayerTimeAdjustment) => void;
+  resetAllPrayerAdjustments: () => void;
+  setDefaultReciter: (reciter: ReciterId) => void;
+  setArabicFontSize: (size: number) => void;
+  setShowTranslation: (show: boolean) => void;
+  setTranslationLanguage: (lang: TranslationLanguage) => void;
+  toggleBookmark: (item: Omit<BookmarkItem, 'createdAt'>) => void;
+  isBookmarked: (surahNumber: number, ayahNumber: number) => boolean;
+  setLastRead: (lastRead: LastReadState) => void;
+  toggleFavoriteDua: (duaId: string) => void;
+  updateTasbih: (patch: Partial<TasbihState>) => void;
+  rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
+}
+
+const SettingsContext = createContext<SettingsContextValue | null>(null);
+
+export function SettingsProvider({ children }: { children: React.ReactNode }) {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [hydrated, setHydrated] = useState(false);
+  const [scheduledCount, setScheduledCount] = useState(0);
+  const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  // Hydrate persisted settings
+  useEffect(() => {
+    AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
+      .then((raw) => {
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<AppSettings>;
+          setSettings((prev) => ({
+            ...prev,
+            ...parsed,
+            location: parsed.location ?? prev.location,
+            prayerAlerts: {
+              ...prev.prayerAlerts,
+              ...(parsed.prayerAlerts ?? {}),
+            },
+            prayerAdjustments: {
+              ...prev.prayerAdjustments,
+              ...(parsed.prayerAdjustments ?? {}),
+            },
+            tasbih: {
+              ...prev.tasbih,
+              ...(parsed.tasbih ?? {}),
+            },
+            bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : prev.bookmarks,
+            favoriteDuas: Array.isArray(parsed.favoriteDuas) ? parsed.favoriteDuas : prev.favoriteDuas,
+          }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setHydrated(true));
+  }, []);
+
+  // Persist on change after hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings)).catch(() => {});
+  }, [settings, hydrated]);
+
+  // Schedule native Adhan notifications when prayer-relevant settings change
+  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}`;
+
+  const rescheduleAdhanNotifications = useCallback(async () => {
+    const result = await scheduleWeeklyAdhanNotifications(settingsRef.current);
+    setScheduledCount(result.scheduled);
+    setNotificationPermission(result.permissionGranted);
+    return result;
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || Platform.OS === 'web') return;
+    const timer = setTimeout(() => {
+      scheduleWeeklyAdhanNotifications(settingsRef.current)
+        .then((res) => {
+          setScheduledCount(res.scheduled);
+          setNotificationPermission(res.permissionGranted);
+        })
+        .catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [hydrated, scheduleKey]);
+
+  const setLocation = useCallback(
+    (location: UserLocation, recommendedMethod?: CalculationMethodKey) => {
+      setSettings((prev) => ({
+        ...prev,
+        location,
+        calculationMethod: recommendedMethod ?? prev.calculationMethod,
+      }));
+    },
+    []
+  );
+
+  const setCalculationMethod = useCallback((calculationMethod: CalculationMethodKey) => {
+    setSettings((prev) => ({ ...prev, calculationMethod }));
+  }, []);
+
+  const setMadhab = useCallback((madhab: MadhabKey) => {
+    setSettings((prev) => ({ ...prev, madhab }));
+  }, []);
+
+  const setMuezzin = useCallback((muezzin: MuezzinId) => {
+    setSettings((prev) => ({ ...prev, muezzin }));
+  }, []);
+
+  const setPrayerAlert = useCallback((prayer: FardPrayerName, mode: PrayerAlertMode) => {
+    setSettings((prev) => ({
+      ...prev,
+      prayerAlerts: {
+        ...prev.prayerAlerts,
+        [prayer]: mode,
+      },
+    }));
+  }, []);
+
+  const cyclePrayerAlert = useCallback((prayer: FardPrayerName) => {
+    setSettings((prev) => {
+      const current = prev.prayerAlerts[prayer];
+      const next: PrayerAlertMode =
+        current === 'adhan' ? 'vibrate' : current === 'vibrate' ? 'silent' : 'adhan';
+      return {
+        ...prev,
+        prayerAlerts: {
+          ...prev.prayerAlerts,
+          [prayer]: next,
+        },
+      };
+    });
+  }, []);
+
+  const setPrayerAdjustment = useCallback(
+    (prayer: FardPrayerName, adjustment: PrayerTimeAdjustment) => {
+      setSettings((prev) => ({
+        ...prev,
+        prayerAdjustments: {
+          ...prev.prayerAdjustments,
+          [prayer]: adjustment,
+        },
+      }));
+    },
+    []
+  );
+
+  const resetAllPrayerAdjustments = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      prayerAdjustments: { ...DEFAULT_PRAYER_ADJUSTMENTS },
+    }));
+  }, []);
+
+  const setDefaultReciter = useCallback((defaultReciter: ReciterId) => {
+    setSettings((prev) => ({ ...prev, defaultReciter }));
+  }, []);
+
+  const setArabicFontSize = useCallback((size: number) => {
+    const clamped = Math.max(20, Math.min(44, Math.round(size)));
+    setSettings((prev) => ({ ...prev, arabicFontSize: clamped }));
+  }, []);
+
+  const setShowTranslation = useCallback((showTranslation: boolean) => {
+    setSettings((prev) => ({ ...prev, showTranslation }));
+  }, []);
+
+  const setTranslationLanguage = useCallback((translationLanguage: TranslationLanguage) => {
+    setSettings((prev) => ({ ...prev, translationLanguage }));
+  }, []);
+
+  const toggleBookmark = useCallback((item: Omit<BookmarkItem, 'createdAt'>) => {
+    setSettings((prev) => {
+      const exists = prev.bookmarks.some(
+        (b) => b.surahNumber === item.surahNumber && b.ayahNumber === item.ayahNumber
+      );
+      const bookmarks = exists
+        ? prev.bookmarks.filter(
+            (b) => !(b.surahNumber === item.surahNumber && b.ayahNumber === item.ayahNumber)
+          )
+        : [{ ...item, createdAt: Date.now() }, ...prev.bookmarks];
+      return { ...prev, bookmarks };
+    });
+  }, []);
+
+  const isBookmarked = useCallback(
+    (surahNumber: number, ayahNumber: number) =>
+      settings.bookmarks.some(
+        (b) => b.surahNumber === surahNumber && b.ayahNumber === ayahNumber
+      ),
+    [settings.bookmarks]
+  );
+
+  const setLastRead = useCallback((lastRead: LastReadState) => {
+    setSettings((prev) => ({ ...prev, lastRead }));
+  }, []);
+
+  const toggleFavoriteDua = useCallback((duaId: string) => {
+    setSettings((prev) => {
+      const exists = prev.favoriteDuas.includes(duaId);
+      return {
+        ...prev,
+        favoriteDuas: exists
+          ? prev.favoriteDuas.filter((id) => id !== duaId)
+          : [duaId, ...prev.favoriteDuas],
+      };
+    });
+  }, []);
+
+  const updateTasbih = useCallback((patch: Partial<TasbihState>) => {
+    setSettings((prev) => ({
+      ...prev,
+      tasbih: {
+        ...prev.tasbih,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const value = useMemo<SettingsContextValue>(
+    () => ({
+      settings,
+      hydrated,
+      scheduledCount,
+      notificationPermission,
+      setLocation,
+      setCalculationMethod,
+      setMadhab,
+      setMuezzin,
+      setPrayerAlert,
+      cyclePrayerAlert,
+      setPrayerAdjustment,
+      resetAllPrayerAdjustments,
+      setDefaultReciter,
+      setArabicFontSize,
+      setShowTranslation,
+      setTranslationLanguage,
+      toggleBookmark,
+      isBookmarked,
+      setLastRead,
+      toggleFavoriteDua,
+      updateTasbih,
+      rescheduleAdhanNotifications,
+    }),
+    [
+      settings,
+      hydrated,
+      scheduledCount,
+      notificationPermission,
+      setLocation,
+      setCalculationMethod,
+      setMadhab,
+      setMuezzin,
+      setPrayerAlert,
+      cyclePrayerAlert,
+      setPrayerAdjustment,
+      resetAllPrayerAdjustments,
+      setDefaultReciter,
+      setArabicFontSize,
+      setShowTranslation,
+      setTranslationLanguage,
+      toggleBookmark,
+      isBookmarked,
+      setLastRead,
+      toggleFavoriteDua,
+      updateTasbih,
+      rescheduleAdhanNotifications,
+    ]
+  );
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
+}
+
+export function useSettings(): SettingsContextValue {
+  const ctx = useContext(SettingsContext);
+  if (!ctx) {
+    throw new Error('useSettings must be used within SettingsProvider');
+  }
+  return ctx;
+}

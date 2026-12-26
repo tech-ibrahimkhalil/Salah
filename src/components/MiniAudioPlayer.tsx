@@ -1,0 +1,171 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import React from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { useAudio } from '@/src/context/AudioContext';
+import { useAppTheme } from '@/src/context/ThemeContext';
+import { getReciter } from '@/src/data/audioCatalog';
+import { Fonts, Radii, Spacing } from '@/src/theme/colors';
+
+function formatSecs(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function MiniAudioPlayer() {
+  const {
+    quranTrack,
+    isPlaying,
+    isLoading,
+    currentTime,
+    duration,
+    togglePlayPause,
+    stopQuran,
+    nextVerse,
+    prevVerse,
+  } = useAudio();
+  const { colors } = useAppTheme();
+
+  if (!quranTrack) return null;
+
+  const reciter = getReciter(quranTrack.reciterId);
+  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
+
+  return (
+    <View
+      style={[
+        styles.wrapper,
+        {
+          backgroundColor: colors.isDark ? '#0B2820' : '#064E3B',
+          borderColor: colors.gold,
+        },
+      ]}>
+      {/* Thin gold progress bar */}
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+      </View>
+
+      <View style={styles.row}>
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: '/surah/[id]',
+              params: { id: String(quranTrack.surahNumber) },
+            })
+          }
+          style={styles.infoArea}>
+          <View style={styles.iconCircle}>
+            <Ionicons name="book" size={16} color="#064E3B" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title} numberOfLines={1}>
+              {quranTrack.surahName}
+              {quranTrack.mode === 'verse' && quranTrack.ayahNumber
+                ? ` • Ayah ${quranTrack.ayahNumber}`
+                : ' • Full Surah'}
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {reciter.name}
+              {duration > 0 ? `  (${formatSecs(currentTime)} / ${formatSecs(duration)})` : ''}
+            </Text>
+          </View>
+        </Pressable>
+
+        <View style={styles.controls}>
+          <Pressable onPress={prevVerse} hitSlop={8} style={styles.ctrlBtn}>
+            <Ionicons name="play-skip-back" size={18} color="#FAF6EE" />
+          </Pressable>
+          <Pressable
+            onPress={togglePlayPause}
+            style={[styles.playBtn, { backgroundColor: colors.goldBright }]}>
+            {isLoading ? (
+              <ActivityIndicator size="small" color="#043528" />
+            ) : (
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color="#043528" />
+            )}
+          </Pressable>
+          <Pressable onPress={nextVerse} hitSlop={8} style={styles.ctrlBtn}>
+            <Ionicons name="play-skip-forward" size={18} color="#FAF6EE" />
+          </Pressable>
+          <Pressable onPress={stopQuran} hitSlop={8} style={styles.ctrlBtn}>
+            <Ionicons name="close" size={20} color="#E5C158" />
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrapper: {
+    marginHorizontal: Spacing.md,
+    marginBottom: Spacing.sm,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  progressTrack: {
+    height: 3,
+    width: '100%',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#E5C158',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  infoArea: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#E5C158',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    fontFamily: Fonts.bold,
+    fontSize: 13,
+    color: '#FAF6EE',
+  },
+  subtitle: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    color: 'rgba(250,246,238,0.78)',
+    marginTop: 1,
+  },
+  controls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ctrlBtn: {
+    padding: 4,
+  },
+  playBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
