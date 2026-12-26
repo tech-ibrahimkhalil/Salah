@@ -1,4 +1,4 @@
-import { FontAwesome6, MaterialCommunityIcons } from '@expo/vector-icons';
+import { FontAwesome6, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -176,6 +176,42 @@ export function DeveloperCard() {
           );
         })}
       </View>
+
+      {/* Free Personal Use License Notice */}
+      <View
+        style={[
+          styles.licenseBox,
+          { backgroundColor: colors.surfaceElevated, borderColor: colors.goldBorder },
+        ]}>
+        <View style={styles.licenseHeader}>
+          <Ionicons name="document-text-outline" size={16} color={colors.gold} />
+          <Text style={[styles.licenseTitle, { color: colors.text }]}>
+            Free Personal Use License
+          </Text>
+        </View>
+        <Text style={[styles.licenseBody, { color: colors.textSecondary }]}>
+          This app is completely free for personal & non-commercial use. Not for sale or
+          commercial use — contact the developer for commercial licensing.
+        </Text>
+        <Pressable
+          onPress={() =>
+            handleOpen(
+              'mailto:tech.ibrahimkhalil@gmail.com?subject=Salah%20Commercial%20License%20Inquiry'
+            )
+          }
+          accessibilityRole="link"
+          accessibilityLabel="Contact developer for commercial license"
+          style={({ pressed }) => [
+            styles.licenseBtn,
+            { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder },
+            pressed && { opacity: 0.78 },
+          ]}>
+          <Ionicons name="mail-outline" size={13} color={colors.gold} />
+          <Text style={[styles.licenseBtnText, { color: colors.text }]}>
+            Contact for Commercial Use
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -257,5 +293,40 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.semiBold,
     fontSize: 13,
     flex: 1,
+  },
+  licenseBox: {
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  licenseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  licenseTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 12,
+  },
+  licenseBody: {
+    fontFamily: Fonts.regular,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  licenseBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  licenseBtnText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
   },
 });

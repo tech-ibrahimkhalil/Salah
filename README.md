@@ -12,6 +12,7 @@
   [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-064E3B?style=flat-square&logo=typescript&logoColor=E5C158)](https://www.typescriptlang.org)
   [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20Web-E5C158?style=flat-square&labelColor=064E3B)](https://github.com/tech-ibrahimkhalil/Salah)
 
+  ### 📥 [Download Latest Android APK (GitHub Releases)](https://github.com/tech-ibrahimkhalil/Salah/releases/latest)
   ### 📄 [View / Download Full App UI & Feature Preview (PDF)](docs/Salah-App-Preview.pdf)
 </div>
 
@@ -39,6 +40,7 @@
 - **Per-Waqt Custom Adhan Time**: Tap any prayer row to switch between **Auto**, **Minute Offset (`-60m` to `+90m`)**, or **Fixed Local Masjid Time** (e.g., lock Dhuhr to `12:45 PM`). Changes immediately sync across the live countdown, in-app Adhan watcher, and 7-day scheduled notifications.
 - **4 Muezzin Adhan Voices**: Makkah (Al-Haram — bundled offline), Madinah (An-Nabawi — bundled offline), Al-Aqsa, and Mishary Rashid Alafasy.
 - Per-prayer alert modes (**Adhan** | **Vibrate** | **Silent**) + Android `alarmClock` notification delivery.
+- **Permissions & Exact Alarm Check** in Settings: Live status badges and 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
 
 ### 📖 Complete 114-Surah Digital Quran & Tilawat
 - Full **114-Surah** directory with search, **Meccan / Medinan / Bookmarked** filters, and *Continue Reading* card.
@@ -130,4 +132,15 @@ See **[`RELEASING.md`](RELEASING.md)** for the full 3-step workflow to bump vers
 
 ## 📄 License
 
-This project is open source under the terms of the [LICENSE](LICENSE) file.
+**Free for Personal & Non-Commercial Use Only.**
+
+All features of **Salah** are completely **free to download, install, use, and share** for personal, religious, community, and educational non-commercial purposes.
+
+**Not for Sale or Commercial Use:** Selling, reselling, monetizing, white-labeling, or any commercial use of this app or its source code is **strictly prohibited** without prior written permission from the developer.
+
+For commercial use or licensing inquiries, please contact **Engr Ibrahim Khalil**:
+- Email: [tech.ibrahimkhalil@gmail.com](mailto:tech.ibrahimkhalil@gmail.com)
+- WhatsApp: [+880 1741-412002](https://wa.me/8801741412002)
+- Telegram: [t.me/superengineer](https://t.me/superengineer)
+
+See the full terms in the [LICENSE](LICENSE) file.

@@ -17,6 +17,7 @@ import {
 import { AdhanAdjustModal } from '@/src/components/AdhanAdjustModal';
 import { DeveloperCard } from '@/src/components/DeveloperCard';
 import { LocationPickerModal } from '@/src/components/LocationPickerModal';
+import { PermissionsCheckCard } from '@/src/components/PermissionsCheckCard';
 import { APP_VERSION, GITHUB_OWNER, GITHUB_REPO } from '@/src/config/appConfig';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
@@ -298,6 +299,12 @@ export default function SettingsScreen() {
               : `${scheduledCount} upcoming prayer alerts scheduled. Custom Adhan MP3 notification sounds require a standalone/EAS build; Expo Go plays the default alert sound while in-app triggers play the full Adhan.`}
           </Text>
         </View>
+
+        {/* Permissions & Exact Alarm Check */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          PERMISSIONS & EXACT ALARM CHECK
+        </Text>
+        <PermissionsCheckCard onStatusMessage={flashStatus} />
 
         {/* Location & Calculation */}
         <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
@@ -739,7 +746,7 @@ export default function SettingsScreen() {
         <DeveloperCard />
 
         <Text style={[styles.footerCredit, { color: colors.textMuted }]}>
-          Salah v1.0.0 • Call for Salah, Call for Jannah
+          Salah v{APP_VERSION} • Call for Prayer, Call for Jannah
         </Text>
       </ScrollView>
 

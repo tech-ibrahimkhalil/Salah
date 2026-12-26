@@ -75,7 +75,13 @@ export async function requestNotificationPermissions(): Promise<boolean> {
     await ensureNotificationChannels();
     const existing = await Notifications.getPermissionsAsync();
     if (existing.granted) return true;
-    const requested = await Notifications.requestPermissionsAsync();
+    const requested = await Notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
     return requested.granted;
   } catch (err) {
     console.warn('Notification permission check failed:', err);

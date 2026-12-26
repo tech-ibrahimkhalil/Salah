@@ -158,6 +158,7 @@ jobs:
             ## Key Features
             - **5 Daily Prayer Times & Adhan**: Offline astronomical calculation (`adhan`), 11 methods, Hanafi/Shafi'i Asr, location picker, and per-waqt manual offset or fixed-time adjustment.
             - **Adhan Alarm Scheduling**: Exact 7-day scheduling with selectable Muezzin voices (Makkah, Madinah, and more).
+            - **Permissions & Exact Alarm Check**: Settings card with 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
             - **Holy Quran (Arabic, English & Bangla)**: Full 114 Surahs with Uthmani Arabic, Sahih International English, Muhiuddin Khan Bangla, offline starter Surahs, and audio recitation.
             - **Duas & Azkar**: 33 curated Duas across 8 categories with transliteration, English/Bangla translation, favorites, repeat counter, and spoken audio.
             - **Illustrated Salah Guide & Prophetic Routine**: Daily Rakat chart, 13-step walkthrough with SVG postures, special prayers (Jumu'ah, Eid, Janazah, Istisqa, Eclipse, Istikhara, and more), and 24-hour Prophetic timeline.
@@ -169,6 +170,9 @@ jobs:
             2. Open the APK on your Android phone and allow **Install unknown apps** if prompted.
             3. **Updating from an older release?** Future updates signed with the same release keystore install **in-place** and preserve 100% of your Salah logs, Qaza tracker, custom Adhan adjustments, bookmarks, and settings.
             4. You can also copy a JSON backup anytime from **Settings → App Updates**.
+
+            ## License
+            Free for personal & non-commercial use. **Not for sale or commercial use** — contact **Engr Ibrahim Khalil** (`tech.ibrahimkhalil@gmail.com`) for commercial licensing.
 
             ## iOS Note
             Apple does not allow direct `.ipa` sideloading from GitHub Releases on standard iPhones. iOS users can run Salah via **Expo Go** or the hosted web interface; native TestFlight/App Store builds require an Apple Developer Program account ($99/yr).
