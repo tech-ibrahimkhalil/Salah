@@ -119,26 +119,35 @@ jobs:
       - name: Configure 64-bit arm64-v8a & Gradle build settings
         shell: bash
         run: |
-          if grep -q '^org\.gradle\.jvmargs=' android/gradle.properties; then
-            sed -i 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
-          else
-            echo 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m' >> android/gradle.properties
-          fi
-          if grep -q '^reactNativeArchitectures=' android/gradle.properties; then
-            sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
-          else
-            echo 'reactNativeArchitectures=arm64-v8a' >> android/gradle.properties
-          fi
-          if grep -q '^android\.enableMinifyInReleaseBuilds=' android/gradle.properties; then
-            sed -i 's/^android\.enableMinifyInReleaseBuilds=.*/android.enableMinifyInReleaseBuilds=true/' android/gradle.properties
-          else
-            echo 'android.enableMinifyInReleaseBuilds=true' >> android/gradle.properties
-          fi
-          if grep -q '^android\.enableShrinkResourcesInReleaseBuilds=' android/gradle.properties; then
-            sed -i 's/^android\.enableShrinkResourcesInReleaseBuilds=.*/android.enableShrinkResourcesInReleaseBuilds=true/' android/gradle.properties
-          else
-            echo 'android.enableShrinkResourcesInReleaseBuilds=true' >> android/gradle.properties
-          fi
+          node <<'EOF'
+          const fs = require('fs');
+          const file = 'android/gradle.properties';
+          const updates = {
+            'org.gradle.jvmargs': '-Xmx4096m -XX:MaxMetaspaceSize=1024m',
+            'reactNativeArchitectures': 'arm64-v8a',
+            'android.enableMinifyInReleaseBuilds': 'true',
+            'android.enableShrinkResourcesInReleaseBuilds': 'true',
+          };
+          const lines = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n');
+          while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+          const seen = new Set();
+          const out = lines.map((line) => {
+            const eq = line.indexOf('=');
+            if (eq > 0) {
+              const key = line.slice(0, eq).trim();
+              if (Object.prototype.hasOwnProperty.call(updates, key)) {
+                seen.add(key);
+                return `${key}=${updates[key]}`;
+              }
+            }
+            return line;
+          });
+          for (const [k, v] of Object.entries(updates)) {
+            if (!seen.has(k)) out.push(`${k}=${v}`);
+          }
+          fs.writeFileSync(file, out.join('\n') + '\n', 'utf8');
+          console.log('Updated gradle.properties tail:\n' + out.slice(-8).join('\n'));
+          EOF
 
       - name: Build Android release APK
         working-directory: android
