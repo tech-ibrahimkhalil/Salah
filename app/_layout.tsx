@@ -151,6 +151,13 @@ function AppShell() {
             animation: 'slide_from_right',
           }}
         />
+        <Stack.Screen
+          name="quran-learn"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
       </Stack>
       <AdhanOverlayModal />

@@ -404,6 +404,7 @@ const BACKUP_KEYS = [
   '@noor_salah_theme_mode',
   '@noor_salah_ramadan_v1',
   '@noor_salah_khatam_v1',
+  '@noor_salah_quran_learn_v1',
 ];
 
 /**

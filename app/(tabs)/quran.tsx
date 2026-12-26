@@ -196,6 +196,33 @@ export default function QuranDirectoryScreen() {
             <View style={styles.headerBlock}>
               {renderTopBannerAndSwitcher()}
 
+              {/* Clean Single-Row Entry Card: Quran Learning Academy */}
+              <Pressable
+                onPress={() => router.push('/quran-learn')}
+                accessibilityRole="button"
+                accessibilityLabel="Open Learn Quran academy"
+                style={({ pressed }) => [
+                  styles.learnEntryCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.goldBorder,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}>
+                <View style={[styles.learnIconBox, { backgroundColor: colors.goldSoft }]}>
+                  <Ionicons name="school-outline" size={19} color={colors.gold} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.learnEntryTitle, { color: colors.text }]}>
+                    {t.learnQuranTitle}
+                  </Text>
+                  <Text style={[styles.learnEntrySub, { color: colors.textMuted }]} numberOfLines={1}>
+                    {t.learnQuranSub}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.gold} />
+              </Pressable>
+
               {/* Search Input */}
               <View
                 style={[
@@ -828,5 +855,29 @@ const styles = StyleSheet.create({
   examplePillText: {
     fontFamily: Fonts.semiBold,
     fontSize: 12,
+  },
+  learnEntryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+  },
+  learnIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  learnEntryTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 14,
+  },
+  learnEntrySub: {
+    fontFamily: Fonts.regular,
+    fontSize: 11.5,
   },
 });

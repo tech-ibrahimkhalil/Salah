@@ -186,7 +186,7 @@ jobs:
               tagName: tag,
               version: pkg.version,
               releaseName: 'Salah ' + tag,
-              notes: 'Salah v1.3.0: Full offline Quran search (6,236 ayahs AR/EN/BN), Hifz Ayah repeat (1x/3x/5x/∞) & auto-scroll, English/বাংলা app UI switch, Pre-Adhan alerts, Jumuah Surah Al-Kahf reminder, 40 Nawawi Sahih Hadith, Umrah & Hajj step-by-step guide, Personal Ayah Notes & My Duas, Sepia/AMOLED reading themes, Android Prayer Bar & Play Store .aab ready.',
+              notes: 'Salah v1.4.0: Quran Learning Academy (কুরআন শিক্ষা) — Hybrid Noorani + Noor al-Bayan + Iqra 7-module offline course (New Learner & Quick Refresher tracks, 8 Shape Families + interactive Finger-Tracing Pad, Harakat with optional Noorani spelling, 16-word Color Word-Builder, Minimal-Pair Ear Trainer, 3-Color Tajweed & Waqf, Word-by-Word Prayer Surahs, 16-question Smart Quiz with Spaced Review) + Zero-Flicker Physical Book Page-Turn for Mushaf readers.',
               publishedAt: new Date().toISOString(),
               htmlUrl: 'https://github.com/' + repo + '/releases/tag/' + tag,
               apkUrl: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + apkName,
@@ -227,7 +227,10 @@ jobs:
             - **Adhan Alarm Scheduling**: Exact 7-day scheduling with all **4 Muezzin voices inbuilt offline** (Makkah, Madinah, Al-Aqsa, Mishary Alafasy).
             - **Permissions & Exact Alarm Check**: Settings card with 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
             - **3-in-1 Holy Quran (100% Offline)**: Complete **114 Surahs (6,236 ayahs)** inbuilt with Uthmani Arabic, **Indo-Pak script**, Sahih International English & Muhiuddin Khan Bangla; **604-page Hafezi 15-Line Mushaf** (offline); **604-page Madinah HD Mushaf** (online + 1-tap Para/Full offline download); **13 prayer Surahs inbuilt audio** + Offline Download Manager for all 114 Surahs.
-            - **What’s New in v1.3.0**:
+            - **What’s New in v1.4.0**:
+              - **Quran Learning Academy (`কুরআন শিক্ষা`) — 100% Offline**: Research-backed Hybrid **Noorani + Noor al-Bayan + Iqra** 7-module course with **New Learner** & **Quick Refresher** tracks, **8 Shape Families + 4-form allographs + Makhraj + interactive SVG Finger-Tracing Pad**, **Harakat/Sukoon/Tashdeed** with optional Noorani spelling toggle, **16-word Color Word-Builder**, **Minimal-Pair Ear Trainer** (`س/ص/ث`, `ز/ذ/ظ/ض`, `ح/ه`, `ع/أ`, `ق/ك`, `ت/ط`), **3-Color Tajweed (Green Ghunnah, Blue Qalqalah, Amber Madd) & Waqf signs**, **Word-by-Word Prayer Surahs** (`Al-Fatiha`, `Al-Ikhlas`, `Al-Falaq`, `An-Nas`), and a **16-question Smart Quiz with Spaced Review** (`Review Missed`).
+              - **Zero-Flicker Physical Book Page-Turn**: Eliminated post-turn shake/snap-back using synchronous `useLayoutEffect` swap, measured stage width, native-driver 60fps transitions, true forward/backward book-leaf animation, and silent adjacent Madinah page preloading.
+            - **Previously in v1.3.0**:
               - **Full Offline Quran Search (6,236 Ayahs)**: Search across Arabic, English & বাংলা offline directly from the Quran tab.
               - **Hifz Repeat (`1× / 3× / 5× / ∞`) & Ayah Auto-Scroll**: Smooth memorization loop with active pass badge & synchronized verse scrolling.
               - **40 Nawawi Sahih Hadith & Umrah/Hajj Guide**: Dedicated clean screens with Arabic, EN, বাংলা, audio & Share Cards.

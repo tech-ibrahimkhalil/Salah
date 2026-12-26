@@ -33,6 +33,8 @@ export interface AppStrings {
   hadith40Sub: string;
   umrahHajj: string;
   umrahHajjSub: string;
+  learnQuranTitle: string;
+  learnQuranSub: string;
   salahGuide: string;
   dailyReflection: string;
   surahsCountLabel: string;
@@ -136,6 +138,8 @@ const EN_STRINGS: AppStrings = {
   hadith40Sub: 'Imam An-Nawawi',
   umrahHajj: 'Umrah & Hajj',
   umrahHajjSub: 'Step-by-Step',
+  learnQuranTitle: 'Learn Quran',
+  learnQuranSub: 'Noorani Qaida, Tajweed & Quiz',
   salahGuide: 'Salah Guide',
   dailyReflection: 'Daily Reflection',
   surahsCountLabel: '114 Surahs',
@@ -235,6 +239,8 @@ const BN_STRINGS: AppStrings = {
   hadith40Sub: 'ইমাম নববী (রহ.)',
   umrahHajj: 'উমরাহ ও হজ্জ',
   umrahHajjSub: 'ধাপে ধাপে গাইড',
+  learnQuranTitle: 'কুরআন শিক্ষা',
+  learnQuranSub: 'নূরানী কায়দা, তাজবীদ ও কুইজ',
   salahGuide: 'নামাজের নিয়ম',
   dailyReflection: 'দৈনিক স্মরণ',
   surahsCountLabel: '১১৪ সূরা',

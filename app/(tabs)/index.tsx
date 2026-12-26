@@ -466,6 +466,33 @@ export default function SalahHomeScreen() {
           </Pressable>
         </View>
 
+        {/* Compact Single-Row Banner: Quran Learning Academy */}
+        <Pressable
+          onPress={() => router.push('/quran-learn')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Learn Quran Noorani Qaida and Tajweed"
+          style={({ pressed }) => [
+            styles.learnBannerCard,
+            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            pressed && { opacity: 0.85 },
+          ]}>
+          <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
+            <Ionicons name="school-outline" size={19} color={colors.gold} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
+              {t.learnQuranTitle}
+            </Text>
+            <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
+              {t.learnQuranSub}
+            </Text>
+          </View>
+          <View style={[styles.learnBadgePill, { backgroundColor: colors.primarySoft }]}>
+            <Text style={[styles.learnBadgeText, { color: colors.primary }]}>7</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={15} color={colors.gold} />
+        </Pressable>
+
         {/* Daily 5 Prayers Schedule */}
         <View style={styles.sectionHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1060,6 +1087,24 @@ const styles = StyleSheet.create({
   featureStripTitle: {
     fontFamily: Fonts.bold,
     fontSize: 13,
+  },
+  learnBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+  },
+  learnBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radii.pill,
+  },
+  learnBadgeText: {
+    fontFamily: Fonts.bold,
+    fontSize: 11,
   },
   sectionHeader: {
     flexDirection: 'row',

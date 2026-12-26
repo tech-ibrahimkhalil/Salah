@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -97,17 +97,20 @@ export function MushafReaderView({
   const cancelRef = useRef({ cancelled: false });
 
   // Two-layer physical page-turn state & animations
+  const [stageWidth, setStageWidth] = useState(Math.max(320, windowWidth - 32));
   const [turnDir, setTurnDir] = useState<1 | -1 | null>(null);
   const turnDirRef = useRef<1 | -1 | null>(null);
   turnDirRef.current = turnDir;
 
   const dragX = useRef(new Animated.Value(0)).current;
   const isTurningRef = useRef(false);
+  const pendingSwapRef = useRef(false);
   const pageRef = useRef(page);
   pageRef.current = page;
-  const widthRef = useRef(windowWidth);
-  widthRef.current = Math.max(320, windowWidth);
+  const widthRef = useRef(stageWidth);
+  widthRef.current = Math.max(320, stageWidth);
   const stageRef = useRef<React.ComponentRef<typeof View> | null>(null);
+  const loadedPagesRef = useRef<Set<number>>(new Set());
 
   // Load saved last page for this edition (also refreshes when returning from fullscreen Read screen)
   useFocusEffect(
@@ -130,15 +133,45 @@ export function MushafReaderView({
     }, [storageKey])
   );
 
-  // Persist current page
+  // Persist current page & pre-warm adjacent Madinah page images silently
   useEffect(() => {
     AsyncStorage.setItem(storageKey, String(page)).catch(() => {});
     setJumpPageInput(String(page));
     if (edition === 'madinah') {
       setPageSavedFlag(isMadinahPageDownloaded(page));
       setImgError(false);
+
+      const neighbors = [page + 1, page + 2, page - 1].filter(
+        (p) => p >= 1 && p <= 604 && !loadedPagesRef.current.has(p)
+      );
+      neighbors.forEach((p) => {
+        const uri = getMadinahPageUri(p);
+        if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.Image === 'function') {
+          const pre = new window.Image();
+          pre.onload = () => {
+            loadedPagesRef.current.add(p);
+          };
+          pre.src = uri;
+        } else if (Platform.OS !== 'web') {
+          Image.prefetch(uri)
+            .then((ok) => {
+              if (ok) loadedPagesRef.current.add(p);
+            })
+            .catch(() => {});
+        }
+      });
     }
   }, [page, storageKey, edition]);
+
+  // Synchronously reset animated offset BEFORE paint after React swaps to the new page (zero flicker!)
+  useLayoutEffect(() => {
+    if (!pendingSwapRef.current) return;
+    pendingSwapRef.current = false;
+    dragX.setValue(0);
+    turnDirRef.current = null;
+    setTurnDir(null);
+    isTurningRef.current = false;
+  }, [page, dragX]);
 
   useEffect(() => {
     return () => {
@@ -166,7 +199,10 @@ export function MushafReaderView({
   const goToPage = useCallback(
     (next: number) => {
       const clamped = Math.max(1, Math.min(604, Math.round(next)));
+      pendingSwapRef.current = false;
+      isTurningRef.current = false;
       dragX.setValue(0);
+      turnDirRef.current = null;
       setTurnDir(null);
       setPage(clamped);
     },
@@ -183,11 +219,13 @@ export function MushafReaderView({
   const snapBack = useCallback(() => {
     Animated.spring(dragX, {
       toValue: 0,
-      useNativeDriver: false,
-      tension: 110,
-      friction: 15,
-    }).start(() => {
-      setActiveTurnDirection(null);
+      useNativeDriver: Platform.OS !== 'web',
+      tension: 120,
+      friction: 18,
+    }).start(({ finished }) => {
+      if (finished && !pendingSwapRef.current) {
+        setActiveTurnDirection(null);
+      }
     });
   }, [dragX, setActiveTurnDirection]);
 
@@ -206,19 +244,21 @@ export function MushafReaderView({
       const w = widthRef.current;
 
       Animated.timing(dragX, {
-        toValue: direction === 1 ? -w * 1.12 : w * 1.12,
-        duration: 320,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
-        useNativeDriver: false,
-      }).start(() => {
+        toValue: direction === 1 ? -w : w,
+        duration: 340,
+        easing: Easing.bezier(0.25, 0.9, 0.3, 1),
+        useNativeDriver: Platform.OS !== 'web',
+      }).start(({ finished }) => {
+        if (!finished) {
+          isTurningRef.current = false;
+          return;
+        }
         if (Platform.OS !== 'web') {
           Haptics.selectionAsync().catch(() => {});
         }
-        // Reveal is complete — swap current page to target & reset sheet invisibly on the same tick
+        // Defer dragX reset to useLayoutEffect([page]) so swap happens before paint with zero snap-back
+        pendingSwapRef.current = true;
         setPage(target);
-        dragX.setValue(0);
-        setActiveTurnDirection(null);
-        isTurningRef.current = false;
       });
     },
     [dragX, setActiveTurnDirection, snapBack]
@@ -354,43 +394,51 @@ export function MushafReaderView({
     };
   }, [commitPageTurn, dragX, jumpOpen, setActiveTurnDirection, snapBack]);
 
-  // Top physical sheet 3D lift + curl interpolations
-  const wAnim = Math.max(320, windowWidth);
-  const topRotateY = dragX.interpolate({
-    inputRange: [-wAnim, 0, wAnim],
-    outputRange: ['-30deg', '0deg', '30deg'],
+  // Smooth physical book leaf interpolations (rock-steady frame, zero pulse)
+  const wAnim = Math.max(320, stageWidth);
+
+  // Forward turn (turnDir === 1): current page peels off right -> left (0 -> -w)
+  const fwdRotateY = dragX.interpolate({
+    inputRange: [-wAnim, 0],
+    outputRange: ['-14deg', '0deg'],
     extrapolate: 'clamp',
   });
-  const topScale = dragX.interpolate({
-    inputRange: [-wAnim, 0, wAnim],
-    outputRange: [0.97, 1, 0.97],
+  const fwdSheenOpacity = dragX.interpolate({
+    inputRange: [-wAnim, -wAnim * 0.5, 0],
+    outputRange: [0.1, 0.55, 0],
     extrapolate: 'clamp',
   });
-  const sheenOpacity = dragX.interpolate({
-    inputRange: [-wAnim * 0.45, 0, wAnim * 0.45],
-    outputRange: [0.7, 0, 0.7],
+  const fwdEdgeShadowOpacity = dragX.interpolate({
+    inputRange: [-wAnim, -wAnim * 0.12, 0],
+    outputRange: [0.22, 0.58, 0],
     extrapolate: 'clamp',
   });
-  const castLeftOpacity = dragX.interpolate({
-    inputRange: [-wAnim * 0.5, -10, 0],
-    outputRange: [0.6, 0.2, 0],
-    extrapolate: 'clamp',
-  });
-  const castRightOpacity = dragX.interpolate({
-    inputRange: [0, 10, wAnim * 0.5],
-    outputRange: [0, 0.2, 0.6],
+  const fwdUnderShadowOpacity = dragX.interpolate({
+    inputRange: [-wAnim, 0],
+    outputRange: [0, 0.34],
     extrapolate: 'clamp',
   });
 
-  // Underneath revealed page gently lifts into place and brightens as top sheet peels off
-  const underScale = dragX.interpolate({
-    inputRange: [-wAnim * 0.85, 0, wAnim * 0.85],
-    outputRange: [1, 0.975, 1],
+  // Backward turn (turnDir === -1): previous page glides IN left -> right (-w -> 0)
+  const bwdTranslateX = useMemo(() => Animated.add(dragX, -wAnim), [dragX, wAnim]);
+  const bwdRotateY = dragX.interpolate({
+    inputRange: [0, wAnim],
+    outputRange: ['-14deg', '0deg'],
     extrapolate: 'clamp',
   });
-  const underDimOpacity = dragX.interpolate({
-    inputRange: [-wAnim * 0.75, 0, wAnim * 0.75],
-    outputRange: [0, 0.42, 0],
+  const bwdSheenOpacity = dragX.interpolate({
+    inputRange: [0, wAnim * 0.5, wAnim],
+    outputRange: [0.1, 0.55, 0],
+    extrapolate: 'clamp',
+  });
+  const bwdEdgeShadowOpacity = dragX.interpolate({
+    inputRange: [0, wAnim * 0.85, wAnim],
+    outputRange: [0.58, 0.42, 0],
+    extrapolate: 'clamp',
+  });
+  const bwdUnderShadowOpacity = dragX.interpolate({
+    inputRange: [0, wAnim],
+    outputRange: [0, 0.34],
     extrapolate: 'clamp',
   });
 
@@ -533,7 +581,10 @@ export function MushafReaderView({
               </View>
 
               <View style={styles.madinahImageWrap}>
-                {!isUnderLayer && imgLoading && !imgError ? (
+                {!isUnderLayer &&
+                imgLoading &&
+                !imgError &&
+                !loadedPagesRef.current.has(targetPage) ? (
                   <View style={styles.madinahLoader}>
                     <ActivityIndicator size="large" color="#064E3B" />
                     <Text style={styles.madinahLoaderText}>Loading page {targetPage}...</Text>
@@ -558,12 +609,30 @@ export function MushafReaderView({
                   </View>
                 ) : (
                   <Image
-                    key={`madinah-${targetPage}-${isTargetSaved}`}
+                    key={`madinah-${targetPage}`}
                     source={{ uri: getMadinahPageUri(targetPage) }}
                     style={styles.madinahImage}
                     resizeMode="contain"
-                    onLoadStart={isUnderLayer ? undefined : () => setImgLoading(true)}
-                    onLoadEnd={isUnderLayer ? undefined : () => setImgLoading(false)}
+                    onLoadStart={
+                      isUnderLayer
+                        ? undefined
+                        : () => {
+                            if (!loadedPagesRef.current.has(targetPage)) {
+                              setImgLoading(true);
+                            }
+                          }
+                    }
+                    onLoad={() => {
+                      loadedPagesRef.current.add(targetPage);
+                      if (!isUnderLayer) setImgLoading(false);
+                    }}
+                    onLoadEnd={
+                      isUnderLayer
+                        ? undefined
+                        : () => {
+                            setImgLoading(false);
+                          }
+                    }
                     onError={
                       isUnderLayer
                         ? undefined
@@ -584,96 +653,148 @@ export function MushafReaderView({
     );
   };
 
-  const underPageNum =
-    turnDir !== null
-      ? Math.max(1, Math.min(604, page + turnDir))
-      : null;
+  const adjacentPageNum =
+    turnDir !== null ? Math.max(1, Math.min(604, page + turnDir)) : null;
+  const isTurningForward = turnDir === 1 && adjacentPageNum !== null && adjacentPageNum !== page;
+  const isTurningBackward = turnDir === -1 && adjacentPageNum !== null && adjacentPageNum !== page;
 
   const renderMushafPageSurface = () => (
     <View
       ref={stageRef}
+      onLayout={(e) => {
+        const measured = Math.round(e.nativeEvent.layout.width);
+        if (measured > 100 && measured !== stageWidth) {
+          setStageWidth(measured);
+          widthRef.current = measured;
+        }
+      }}
       style={[
         styles.turnStage,
-        Platform.OS === 'web' ? ({ userSelect: 'none', cursor: 'grab' } as object) : null,
+        Platform.OS === 'web'
+          ? ({ userSelect: 'none', cursor: 'grab', touchAction: 'pan-y' } as object)
+          : null,
       ]}
       {...panResponder.panHandlers}>
-      {/* Layer 1: Next / Previous page revealed underneath */}
-      {underPageNum !== null && underPageNum !== page ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.underSheetWrap,
-            { transform: [{ scale: underScale }] },
-          ]}>
-          {renderSinglePageSheet(underPageNum, true)}
+      {isTurningForward ? (
+        <>
+          {/* Rock-steady under-layer: next page revealed underneath */}
+          <View pointerEvents="none" style={styles.underSheetWrap}>
+            {renderSinglePageSheet(adjacentPageNum!, true)}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.underDimOverlay,
+                { opacity: fwdUnderShadowOpacity },
+              ]}
+            />
+          </View>
+
+          {/* Moving top physical leaf: current page peels smoothly right -> left */}
           <Animated.View
             style={[
-              StyleSheet.absoluteFill,
-              styles.underDimOverlay,
-              { opacity: underDimOpacity },
-            ]}
-          />
-        </Animated.View>
-      ) : null}
+              styles.topSheetWrap,
+              {
+                transform: [
+                  { perspective: 1600 },
+                  { translateX: dragX },
+                  { rotateY: fwdRotateY },
+                ],
+              },
+            ]}>
+            {renderSinglePageSheet(page, false)}
 
-      {/* Layer 2: Active top physical turning sheet */}
-      <Animated.View
-        style={[
-          styles.topSheetWrap,
-          {
-            transform: [
-              { perspective: 1400 },
-              { translateX: dragX },
-              { rotateY: topRotateY },
-              { scale: topScale },
-            ],
-          },
-        ]}>
-        {renderSinglePageSheet(page, false)}
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.sheetOverlay, { opacity: fwdSheenOpacity }]}>
+              <LinearGradient
+                colors={[
+                  'rgba(0,0,0,0.06)',
+                  'rgba(255,248,220,0.22)',
+                  'rgba(0,0,0,0)',
+                  'rgba(0,0,0,0.18)',
+                ]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                locations={[0, 0.25, 0.72, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
 
-        {/* Realistic curved paper highlight sheen along turning surface */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.sheetOverlay, { opacity: sheenOpacity }]}>
-          <LinearGradient
-            colors={[
-              'rgba(0,0,0,0.22)',
-              'rgba(255,248,220,0.16)',
-              'rgba(0,0,0,0.0)',
-              'rgba(255,248,220,0.16)',
-              'rgba(0,0,0,0.26)',
-            ]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            locations={[0, 0.14, 0.5, 0.86, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.edgeShadowRight, { opacity: fwdEdgeShadowOpacity }]}>
+              <LinearGradient
+                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.52)']}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+          </Animated.View>
+        </>
+      ) : isTurningBackward ? (
+        <>
+          {/* Rock-steady base layer: current page softly shaded as previous page lands over it */}
+          <View pointerEvents="none" style={styles.underSheetWrap}>
+            {renderSinglePageSheet(page, false)}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.underDimOverlay,
+                { opacity: bwdUnderShadowOpacity },
+              ]}
+            />
+          </View>
 
-        {/* Spine cast shadow edge on right side when flipping left (next) */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.edgeShadowRight, { opacity: castLeftOpacity }]}>
-          <LinearGradient
-            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.65)']}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
+          {/* Incoming physical leaf: previous page glides smoothly IN left -> right */}
+          <Animated.View
+            style={[
+              styles.topSheetWrap,
+              {
+                transform: [
+                  { perspective: 1600 },
+                  { translateX: bwdTranslateX },
+                  { rotateY: bwdRotateY },
+                ],
+              },
+            ]}>
+            {renderSinglePageSheet(adjacentPageNum!, true)}
 
-        {/* Spine cast shadow edge on left side when flipping right (prev) */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.edgeShadowLeft, { opacity: castRightOpacity }]}>
-          <LinearGradient
-            colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)']}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
-      </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.sheetOverlay, { opacity: bwdSheenOpacity }]}>
+              <LinearGradient
+                colors={[
+                  'rgba(0,0,0,0.06)',
+                  'rgba(255,248,220,0.22)',
+                  'rgba(0,0,0,0)',
+                  'rgba(0,0,0,0.18)',
+                ]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                locations={[0, 0.25, 0.72, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.edgeShadowRight, { opacity: bwdEdgeShadowOpacity }]}>
+              <LinearGradient
+                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.52)']}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+          </Animated.View>
+        </>
+      ) : (
+        /* Resting rock-steady single sheet (zero perspective or extra layer overhead) */
+        <View style={styles.topSheetWrap}>
+          {renderSinglePageSheet(page, false)}
+        </View>
+      )}
     </View>
   );
 
