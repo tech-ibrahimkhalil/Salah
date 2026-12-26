@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { useLocalSearchParams } from 'expo-router';
-import { Magnetometer } from 'expo-sensors';
+import { Accelerometer, Magnetometer } from 'expo-sensors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
@@ -52,7 +52,10 @@ function QiblaPanel() {
 
   const [sensorAvailable, setSensorAvailable] = useState(false);
   const [heading, setHeading] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
   const smoothedHeadingRef = useRef<number | null>(null);
+  const accelRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const watchHeadingLiveRef = useRef(false);
   const wasAlignedRef = useRef(false);
 
   useEffect(() => {
@@ -64,6 +67,8 @@ function QiblaPanel() {
     let cancelled = false;
     let headingSub: Location.LocationSubscription | null = null;
     let magSub: { remove: () => void } | null = null;
+    let accelSub: { remove: () => void } | null = null;
+    watchHeadingLiveRef.current = false;
 
     const applyHeading = (rawDeg: number) => {
       if (!Number.isFinite(rawDeg)) return;
@@ -82,43 +87,93 @@ function QiblaPanel() {
     };
 
     const startCompass = async () => {
-      // Primary: OS tilt-compensated sensor-fusion heading (true north when permitted, else magnetic north)
+      // Engine 1: Immediate Zero-Permission Magnetometer + Accelerometer (tilt-compensated)
       try {
-        headingSub = await Location.watchHeadingAsync((h) => {
-          if (cancelled) return;
-          const raw = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
-          if (Number.isFinite(raw) && raw >= 0) {
-            setSensorAvailable(true);
-            applyHeading(raw);
-          }
-        });
-        if (cancelled) {
-          headingSub.remove();
-          headingSub = null;
-          return;
+        const [magAvailable, accelAvailable] = await Promise.all([
+          Magnetometer.isAvailableAsync(),
+          Accelerometer.isAvailableAsync().catch(() => false),
+        ]);
+        if (cancelled) return;
+
+        if (accelAvailable) {
+          Accelerometer.setUpdateInterval(60);
+          accelSub = Accelerometer.addListener((a) => {
+            if (cancelled) return;
+            accelRef.current = a;
+          });
         }
-        setSensorAvailable(true);
-        return;
+
+        if (magAvailable) {
+          Magnetometer.setUpdateInterval(60);
+          magSub = Magnetometer.addListener((data) => {
+            if (cancelled || watchHeadingLiveRef.current) return;
+            let compassHeading: number | null = null;
+            const accel = accelRef.current;
+
+            if (accel) {
+              // Gravity-up vector (iOS Accelerometer reports opposite sign of Android)
+              const gxRaw = Platform.OS === 'ios' ? -accel.x : accel.x;
+              const gyRaw = Platform.OS === 'ios' ? -accel.y : accel.y;
+              const gzRaw = Platform.OS === 'ios' ? -accel.z : accel.z;
+              const gNorm = Math.hypot(gxRaw, gyRaw, gzRaw);
+
+              if (gNorm > 0.2) {
+                const gx = gxRaw / gNorm;
+                const gy = gyRaw / gNorm;
+                const gz = gzRaw / gNorm;
+
+                // H = E x G (East vector)
+                const hxRaw = data.y * gz - data.z * gy;
+                const hyRaw = data.z * gx - data.x * gz;
+                const hzRaw = data.x * gy - data.y * gx;
+                const hNorm = Math.hypot(hxRaw, hyRaw, hzRaw);
+
+                if (hNorm > 0.1) {
+                  const hx = hxRaw / hNorm;
+                  const hy = hyRaw / hNorm;
+                  const hz = hzRaw / hNorm;
+                  // M = G x H (North vector in device frame)
+                  const my = gz * hx - gx * hz;
+                  compassHeading = ((Math.atan2(hy, my) * 180) / Math.PI + 360) % 360;
+                }
+              }
+            }
+
+            if (compassHeading === null) {
+              // Flat portrait fallback (+Y = top of phone, +X = right edge)
+              compassHeading =
+                ((Math.atan2(-data.x, data.y) * 180) / Math.PI + 360) % 360;
+            }
+
+            setSensorAvailable(true);
+            applyHeading(compassHeading);
+          });
+        }
       } catch {
-        // Fallback to raw Magnetometer below
+        // Keep trying OS heading below if available
       }
 
-      // Fallback: Raw magnetometer with correct clockwise flat-portrait North heading
-      // (+Y = top of phone, +X = right edge => heading CW from North = atan2(-x, y))
+      // Engine 2: OS Sensor-Fusion Heading upgrade (only when foreground location permission is granted)
       try {
-        const available = await Magnetometer.isAvailableAsync();
+        const perm = await Location.getForegroundPermissionsAsync();
         if (cancelled) return;
-        setSensorAvailable(available);
-        if (!available) return;
-        Magnetometer.setUpdateInterval(100);
-        magSub = Magnetometer.addListener((data) => {
-          if (cancelled) return;
-          const compassHeading =
-            ((Math.atan2(-data.x, data.y) * 180) / Math.PI + 360) % 360;
-          applyHeading(compassHeading);
-        });
+        if (perm.status === 'granted') {
+          headingSub = await Location.watchHeadingAsync((h) => {
+            if (cancelled) return;
+            const raw = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
+            if (Number.isFinite(raw) && raw >= 0 && (h.accuracy > 0 || raw > 0)) {
+              watchHeadingLiveRef.current = true;
+              setSensorAvailable(true);
+              applyHeading(raw);
+            }
+          });
+          if (cancelled) {
+            headingSub.remove();
+            headingSub = null;
+          }
+        }
       } catch {
-        if (!cancelled) setSensorAvailable(false);
+        // Leave Magnetometer + Accelerometer engine running seamlessly
       }
     };
 
@@ -128,8 +183,9 @@ function QiblaPanel() {
       cancelled = true;
       headingSub?.remove();
       magSub?.remove();
+      accelSub?.remove();
     };
-  }, []);
+  }, [retryTick]);
 
   // Shortest angular delta to Qibla in [-180, 180]
   const delta = useMemo(() => {
@@ -322,7 +378,11 @@ function QiblaPanel() {
             />
 
             {/* Rotating Dial Elements (Ticks, Rose, Cardinals, Qibla Needle) */}
-            <G transform={`rotate(${-heading} ${cx} ${cy})`}>
+            <G
+              transform={Platform.OS === 'web' ? `rotate(${-heading} ${cx} ${cy})` : undefined}
+              rotation={Platform.OS === 'web' ? undefined : -heading}
+              originX={Platform.OS === 'web' ? undefined : cx}
+              originY={Platform.OS === 'web' ? undefined : cy}>
               {/* 3D Faceted 8-Pointed Compass Rose */}
               {rosePoints.map((f, i) => (
                 <Polygon key={i} points={f.pts} fill={f.fill} />
@@ -383,7 +443,11 @@ function QiblaPanel() {
               })}
 
               {/* 3D Sculpted Split-Facet Qibla Needle */}
-              <G transform={`rotate(${qiblaBearing} ${cx} ${cy})`}>
+              <G
+                transform={Platform.OS === 'web' ? `rotate(${qiblaBearing} ${cx} ${cy})` : undefined}
+                rotation={Platform.OS === 'web' ? undefined : qiblaBearing}
+                originX={Platform.OS === 'web' ? undefined : cx}
+                originY={Platform.OS === 'web' ? undefined : cy}>
                 {/* Needle Cast Shadow (offset slightly down-right) */}
                 <Polygon
                   points={`${cx + 3},${cy - faceR + 28} ${cx - 8},${cy + 5} ${cx + 15},${cy + 5}`}
@@ -425,7 +489,7 @@ function QiblaPanel() {
                 />
 
                 {/* Isometric 3D Kaaba Cube at Needle Tip (counter-rotated to always stay upright) */}
-                <G transform={`translate(${cx}, ${cy - faceR + 13}) rotate(${heading - qiblaBearing})`}>
+                <G x={cx} y={cy - faceR + 13} rotation={heading - qiblaBearing}>
                   {/* Drop shadow behind Kaaba */}
                   <Ellipse cx={1} cy={8} rx={10} ry={4.5} fill="rgba(0,0,0,0.48)" />
                   {/* Top roof diamond */}
@@ -510,11 +574,28 @@ function QiblaPanel() {
             size={18}
             color={colors.primary}
           />
-          <Text style={[styles.infoTitle, { color: colors.text }]}>
+          <Text style={[styles.infoTitle, { color: colors.text, flex: 1 }]}>
             {sensorAvailable
-              ? 'Live Magnetometer Active'
+              ? `Live Compass Active • Heading ${Math.round(heading)}° ${getCompassCardinal(heading)}`
               : 'Compass Simulator Mode'}
           </Text>
+          {Platform.OS !== 'web' ? (
+            <Pressable
+              onPress={() => {
+                smoothedHeadingRef.current = null;
+                watchHeadingLiveRef.current = false;
+                setRetryTick((t) => t + 1);
+              }}
+              style={[
+                styles.recalibrateBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              ]}>
+              <Ionicons name="refresh" size={12} color={colors.gold} />
+              <Text style={[styles.recalibrateText, { color: colors.text }]}>
+                Recalibrate
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
         <Text style={[styles.infoDesc, { color: colors.textMuted }]}>
           {sensorAvailable
@@ -1141,6 +1222,19 @@ const styles = StyleSheet.create({
   infoTitle: {
     fontFamily: Fonts.bold,
     fontSize: 14,
+  },
+  recalibrateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  recalibrateText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
   },
   infoDesc: {
     fontFamily: Fonts.regular,

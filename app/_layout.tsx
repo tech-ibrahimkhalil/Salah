@@ -130,6 +130,13 @@ function AppShell() {
             animation: 'slide_from_right',
           }}
         />
+        <Stack.Screen
+          name="mushaf-read"
+          options={{
+            headerShown: false,
+            animation: 'fade',
+          }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
       </Stack>
       <AdhanOverlayModal />

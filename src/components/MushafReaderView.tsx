@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -39,9 +40,11 @@ import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 
 export type MushafEdition = 'hafezi' | 'madinah';
 
-interface MushafReaderViewProps {
+export interface MushafReaderViewProps {
   edition: MushafEdition;
   onOpenDownloads: () => void;
+  isFullscreen?: boolean;
+  onExitFullscreen?: () => void;
 }
 
 type JumpTab = 'para' | 'surah' | 'page';
@@ -57,7 +60,12 @@ function toArabicDigits(num: number): string {
     .join('');
 }
 
-export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewProps) {
+export function MushafReaderView({
+  edition,
+  onOpenDownloads,
+  isFullscreen = false,
+  onExitFullscreen,
+}: MushafReaderViewProps) {
   const { colors, isDark } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const storageKey = edition === 'hafezi' ? STORAGE_KEY_HAFEZI : STORAGE_KEY_MADINAH;
@@ -65,7 +73,6 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
   const [page, setPage] = useState(1);
   const [fontSize, setFontSize] = useState(23);
   const [jumpOpen, setJumpOpen] = useState(false);
-  const [readMode, setReadMode] = useState(false);
   const [jumpTab, setJumpTab] = useState<JumpTab>('para');
   const [jumpPageInput, setJumpPageInput] = useState('1');
   const [surahQuery, setSurahQuery] = useState('');
@@ -91,24 +98,26 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
   widthRef.current = Math.max(320, windowWidth);
   const stageRef = useRef<React.ComponentRef<typeof View> | null>(null);
 
-  // Load saved last page for this edition
-  useEffect(() => {
-    let active = true;
-    AsyncStorage.getItem(storageKey)
-      .then((val) => {
-        if (!active || !val) return;
-        const parsed = Number.parseInt(val, 10);
-        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 604) {
-          setPage(parsed);
-        } else {
-          setPage(1);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [storageKey]);
+  // Load saved last page for this edition (also refreshes when returning from fullscreen Read screen)
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      AsyncStorage.getItem(storageKey)
+        .then((val) => {
+          if (!active || !val) return;
+          const parsed = Number.parseInt(val, 10);
+          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 604) {
+            setPage(parsed);
+          } else {
+            setPage(1);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, [storageKey])
+  );
 
   // Persist current page
   useEffect(() => {
@@ -209,8 +218,8 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (jumpOpen) return;
-      if (e.key === 'Escape' && readMode) {
-        setReadMode(false);
+      if (e.key === 'Escape' && isFullscreen) {
+        onExitFullscreen?.();
       } else if (e.key === 'ArrowRight') {
         commitPageTurn(1);
       } else if (e.key === 'ArrowLeft') {
@@ -219,16 +228,23 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commitPageTurn, jumpOpen, readMode]);
+  }, [commitPageTurn, jumpOpen, isFullscreen, onExitFullscreen]);
 
-  // Native touch swipe handler (horizontal-dominant so vertical scrolling inside Hafezi still works)
+  // Native touch swipe handler (strictly horizontal-dominant so vertical ScrollView scrolling is never blocked)
   const panResponder = useMemo(
     () =>
       PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: () => false,
+        onMoveShouldSetPanResponderCapture: (_, g) =>
+          !isTurningRef.current &&
+          Math.abs(g.dx) > 18 &&
+          Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
         onMoveShouldSetPanResponder: (_, g) =>
           !isTurningRef.current &&
-          Math.abs(g.dx) > 12 &&
-          Math.abs(g.dx) > Math.abs(g.dy) * 1.3,
+          Math.abs(g.dx) > 18 &&
+          Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_, g) => {
           if (isTurningRef.current) return;
           const cur = pageRef.current;
@@ -432,9 +448,12 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
               </View>
 
               <ScrollView
+                style={styles.hafeziScrollView}
                 scrollEnabled={!isUnderLayer}
+                nestedScrollEnabled
+                overScrollMode="always"
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.hafeziScroll}>
+                contentContainerStyle={[styles.hafeziScroll, { flexGrow: 1 }]}>
                 {pData?.groups.map((group) => (
                   <View key={`${targetPage}-${group.surahNumber}`} style={styles.surahBlock}>
                     {group.isSurahStart ? (
@@ -710,7 +729,13 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
 
         {/* Toggle Fullscreen Read / Exit Mode */}
         <Pressable
-          onPress={() => setReadMode(!isFullscreen)}
+          onPress={() => {
+            if (isFullscreen) {
+              onExitFullscreen?.();
+            } else {
+              router.push({ pathname: '/mushaf-read', params: { edition } });
+            }
+          }}
           accessibilityRole="button"
           accessibilityLabel={
             isFullscreen ? 'Exit fullscreen Read mode' : 'Enter fullscreen Read mode'
@@ -907,41 +932,14 @@ export function MushafReaderView({ edition, onOpenDownloads }: MushafReaderViewP
   return (
     <View style={styles.root}>
       {/* Compact Top Control Bar */}
-      {renderControlBar(false)}
+      {renderControlBar(isFullscreen)}
 
       {/* Main Two-Layer Physical Swipeable Mushaf Page */}
       {renderMushafPageSurface()}
 
-      {/* Fullscreen Read Modal (keeps top control bar, hides banner/switcher/tabs) */}
+      {/* Para / Surah / Page Jumper Modal */}
       <Modal
-        visible={readMode}
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => {
-          if (jumpOpen) {
-            setJumpOpen(false);
-          } else {
-            setReadMode(false);
-          }
-        }}>
-        <ScreenContainer
-          includeBottom
-          extraTopPadding={8}
-          style={[
-            styles.fullscreenRoot,
-            { backgroundColor: edition === 'madinah' ? '#F3ECD8' : colors.background },
-          ]}>
-          {renderControlBar(true)}
-          <View style={styles.fullscreenPageWrap}>{renderMushafPageSurface()}</View>
-          {jumpOpen ? (
-            <View style={StyleSheet.absoluteFill}>{renderJumpContent()}</View>
-          ) : null}
-        </ScreenContainer>
-      </Modal>
-
-      {/* Para / Surah / Page Jumper Modal (when outside Read mode) */}
-      <Modal
-        visible={!readMode && jumpOpen}
+        visible={jumpOpen}
         animationType="slide"
         onRequestClose={() => setJumpOpen(false)}>
         {renderJumpContent()}
@@ -1120,8 +1118,11 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.semiBold,
     fontSize: 11,
   },
+  hafeziScrollView: {
+    flex: 1,
+  },
   hafeziScroll: {
-    paddingBottom: 10,
+    paddingBottom: 14,
     gap: 8,
   },
   surahBlock: {
