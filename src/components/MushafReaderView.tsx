@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 
 import { ScreenContainer } from '@/src/components/ScreenContainer';
+import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { JUZ_LIST } from '@/src/data/juzIndex';
 import { SURAHS } from '@/src/data/surahs';
@@ -37,6 +38,14 @@ import {
   getPageForSurah,
 } from '@/src/services/quranService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
+import { getReadingPalette } from '@/src/theme/readingThemes';
+import type { ReadingTheme } from '@/src/types';
+
+const READING_DOTS: { key: ReadingTheme; color: string; border: string; label: string }[] = [
+  { key: 'default', color: '#0B3A2C', border: '#E5C158', label: 'Default' },
+  { key: 'sepia', color: '#F5EBD3', border: '#9C7316', label: 'Sepia' },
+  { key: 'amoled', color: '#000000', border: '#5CE4B4', label: 'AMOLED' },
+];
 
 export type MushafEdition = 'hafezi' | 'madinah';
 
@@ -67,6 +76,8 @@ export function MushafReaderView({
   onExitFullscreen,
 }: MushafReaderViewProps) {
   const { colors, isDark } = useAppTheme();
+  const { settings, setReadingTheme } = useSettings();
+  const palette = getReadingPalette(settings.readingTheme ?? 'default', colors, isDark);
   const { width: windowWidth } = useWindowDimensions();
   const storageKey = edition === 'hafezi' ? STORAGE_KEY_HAFEZI : STORAGE_KEY_MADINAH;
 
@@ -411,9 +422,8 @@ export function MushafReaderView({
     }
   };
 
-  const paperBg =
-    edition === 'madinah' ? '#FAF4E4' : isDark ? '#0A1E18' : '#FCF7EA';
-  const inkColor = isDark ? '#F5EFE0' : '#13241D';
+  const paperBg = edition === 'madinah' ? '#FAF4E4' : palette.paperBg;
+  const inkColor = edition === 'madinah' ? '#13241D' : palette.arabicColor;
 
   // Renders the complete ornate 4-sided gold double-bordered Mushaf page for ANY page number
   const renderSinglePageSheet = (targetPage: number, isUnderLayer: boolean) => {
@@ -686,6 +696,27 @@ export function MushafReaderView({
       <View style={styles.rightControls}>
         {edition === 'hafezi' ? (
           <>
+            <View style={styles.mushafThemeDots}>
+              {READING_DOTS.map((d) => {
+                const active = (settings.readingTheme ?? 'default') === d.key;
+                return (
+                  <Pressable
+                    key={d.key}
+                    onPress={() => setReadingTheme(d.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${d.label} reading mode`}
+                    style={[
+                      styles.mushafThemeDot,
+                      {
+                        backgroundColor: d.color,
+                        borderColor: active ? d.border : 'rgba(150,150,150,0.45)',
+                        borderWidth: active ? 2 : 1,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
             <Pressable
               onPress={() => setFontSize((s) => Math.max(18, s - 2))}
               style={[styles.zoomBtn, { backgroundColor: colors.surfaceElevated }]}>
@@ -979,6 +1010,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+  },
+  mushafThemeDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginRight: 2,
+  },
+  mushafThemeDot: {
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
   },
   zoomBtn: {
     paddingHorizontal: 9,

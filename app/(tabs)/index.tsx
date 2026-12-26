@@ -33,6 +33,7 @@ import {
   PRAYER_META,
 } from '@/src/services/prayerService';
 import { formatDateKey } from '@/src/services/salahStatsService';
+import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { FardPrayerName, PrayerAlertMode, PrayerLogStatus, PrayerName } from '@/src/types';
 
@@ -69,6 +70,7 @@ function getAlertMeta(mode: PrayerAlertMode): {
 
 export default function SalahHomeScreen() {
   const { colors } = useAppTheme();
+  const { t } = useAppStrings();
   const { settings, cyclePrayerAlert } = useSettings();
   const { playAdhan, activeAdhan } = useAudio();
   const { getEntry, cyclePrayerLog, todaySummary } = useSalahLog();
@@ -176,7 +178,7 @@ export default function SalahHomeScreen() {
                 {greetingText}
               </Text>
               <Text style={[styles.brandTitle, { color: colors.text }]}>
-                Salah
+                {t.appName}
               </Text>
             </View>
           </View>
@@ -219,7 +221,7 @@ export default function SalahHomeScreen() {
             <View style={styles.adhanActivePill}>
               <Ionicons name="notifications" size={11} color="#043528" />
               <Text style={styles.adhanActiveText}>
-                {fardEnabledCount}/5 Adhan
+                {fardEnabledCount}/5 {t.adhanActiveSuffix}
               </Text>
             </View>
           </View>
@@ -228,18 +230,18 @@ export default function SalahHomeScreen() {
 
           <View style={styles.heroMainRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.nextLabel}>NEXT PRAYER</Text>
+              <Text style={styles.nextLabel}>{t.nextPrayer}</Text>
               <View style={styles.nextTitleRow}>
                 <Text style={styles.nextPrayerName}>{nextMeta.label}</Text>
                 <Text style={styles.nextPrayerArabic}>{nextMeta.arabic}</Text>
               </View>
               <Text style={styles.nextPrayerClock}>
-                at {formatPrayerTime(daily.nextPrayerTime)}
+                {t.atLabel} {formatPrayerTime(daily.nextPrayerTime)}
               </Text>
             </View>
 
             <View style={styles.countdownBox}>
-              <Text style={styles.countdownLabel}>IN</Text>
+              <Text style={styles.countdownLabel}>{t.inLabel}</Text>
               <Text style={styles.countdownTime}>
                 {formatCountdown(daily.remainingMs)}
               </Text>
@@ -282,7 +284,7 @@ export default function SalahHomeScreen() {
                 size={13}
                 color="#043528"
               />
-              <Text style={styles.previewAdhanText}>Preview Adhan</Text>
+              <Text style={styles.previewAdhanText}>{t.previewAdhan}</Text>
             </Pressable>
           </View>
         </LinearGradient>
@@ -298,7 +300,7 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
               <Ionicons name="compass" size={19} color={colors.primary} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Qibla</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.qibla}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
               {Math.round(qiblaBearing)}°
             </Text>
@@ -319,9 +321,9 @@ export default function SalahHomeScreen() {
                 color={colors.gold}
               />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Tasbih</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.tasbih}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {settings.tasbih.total} dhikr
+              {settings.tasbih.total} {t.dhikrLabel}
             </Text>
           </Pressable>
 
@@ -334,9 +336,9 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
               <Ionicons name="book" size={18} color={colors.primary} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Quran</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.quran}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              114 Surahs
+              {t.surahsCountLabel}
             </Text>
           </Pressable>
 
@@ -349,7 +351,7 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
               <Ionicons name="calendar" size={18} color={colors.gold} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Hijri</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.hijri}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
               {hijri.day} {hijri.monthName.split(' ')[0]}
             </Text>
@@ -367,9 +369,9 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
               <Ionicons name="moon" size={18} color={colors.gold} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Ramadan</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.ramadan}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              Sahri/Iftar
+              {t.sahriIftar}
             </Text>
           </Pressable>
 
@@ -382,9 +384,9 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
               <Ionicons name="sparkles" size={18} color={colors.primary} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>99 Names</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.names99}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              Asma Husna
+              {t.asmaHusna}
             </Text>
           </Pressable>
 
@@ -397,9 +399,9 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
               <Ionicons name="calculator" size={18} color={colors.gold} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Zakat</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.zakat}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              Calculator
+              {t.calculator}
             </Text>
           </Pressable>
 
@@ -412,10 +414,55 @@ export default function SalahHomeScreen() {
             <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
               <Ionicons name="ribbon" size={18} color={colors.primary} />
             </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>Khatam</Text>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.khatam}</Text>
             <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              30-Day Plan
+              {t.plan30Day}
             </Text>
+          </Pressable>
+        </View>
+
+        {/* Clean 2-Card Strip: 40 Sahih Hadith & Umrah/Hajj Guide */}
+        <View style={styles.featureStripRow}>
+          <Pressable
+            onPress={() => router.push('/hadith')}
+            style={({ pressed }) => [
+              styles.featureStripCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              pressed && { opacity: 0.85 },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="library-outline" size={18} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
+                {t.hadith40}
+              </Text>
+              <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
+                {t.hadith40Sub}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/hajj-umrah')}
+            style={({ pressed }) => [
+              styles.featureStripCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              pressed && { opacity: 0.85 },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
+              <MaterialCommunityIcons name="cube-outline" size={19} color={colors.gold} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
+                {t.umrahHajj}
+              </Text>
+              <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
+                {t.umrahHajjSub}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
           </Pressable>
         </View>
 
@@ -423,7 +470,7 @@ export default function SalahHomeScreen() {
         <View style={styles.sectionHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>
-              Today’s Prayer Times
+              {t.todaysPrayerTimes}
             </Text>
             <Pressable
               onPress={() =>
@@ -995,6 +1042,24 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.regular,
     fontSize: 10,
     marginTop: 1,
+  },
+  featureStripRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  featureStripCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+  },
+  featureStripTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 13,
   },
   sectionHeader: {
     flexDirection: 'row',

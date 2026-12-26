@@ -28,6 +28,57 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type TranslationLanguage = 'en' | 'bn' | 'both';
 
+export type AppLanguage = 'en' | 'bn';
+
+export type ReadingTheme = 'default' | 'sepia' | 'amoled';
+
+export type PreAdhanMinutes = 0 | 10 | 15;
+
+export type AyahRepeatCount = 1 | 3 | 5 | 0; // 0 = infinite loop
+
+export interface CustomDuaItem {
+  id: string;
+  title: string;
+  arabic: string;
+  transliteration: string;
+  translation: string;
+  createdAt: number;
+}
+
+export interface HadithItem {
+  number: number;
+  titleEn: string;
+  titleBn: string;
+  topicEn: string;
+  topicBn: string;
+  narratorEn: string;
+  narratorBn: string;
+  arabic: string;
+  translationEn: string;
+  translationBn: string;
+  reference: string;
+}
+
+export interface HajjUmrahStep {
+  step: number;
+  titleEn: string;
+  titleBn: string;
+  subtitleEn: string;
+  subtitleBn: string;
+  rulingEn: string;
+  rulingBn: string;
+  detailsEn: string[];
+  detailsBn: string[];
+  dua?: {
+    titleEn: string;
+    titleBn: string;
+    arabic: string;
+    transliteration: string;
+    translationEn: string;
+    translationBn: string;
+  };
+}
+
 export type MadhabKey = 'shafi' | 'hanafi';
 
 export type CalculationMethodKey =
@@ -93,6 +144,14 @@ export interface AppSettings {
   favoriteDuas: string[];
   tasbih: TasbihState;
   dailyReflectionReminder: boolean;
+  appLanguage: AppLanguage;
+  readingTheme: ReadingTheme;
+  preAdhanMinutes: PreAdhanMinutes;
+  jumuahKahfReminder: boolean;
+  stickyPrayerBar: boolean;
+  ayahNotes: Record<string, string>;
+  customDuas: CustomDuaItem[];
+  favoriteHadiths: number[];
 }
 
 export interface SurahMeta {

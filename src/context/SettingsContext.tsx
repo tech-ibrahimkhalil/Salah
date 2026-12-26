@@ -6,15 +6,19 @@ import { DEFAULT_LOCATION } from '@/src/data/cities';
 import { scheduleWeeklyAdhanNotifications } from '@/src/services/notificationService';
 import { DEFAULT_PRAYER_ADJUSTMENTS } from '@/src/services/prayerService';
 import type {
+  AppLanguage,
   AppSettings,
   BookmarkItem,
   CalculationMethodKey,
+  CustomDuaItem,
   FardPrayerName,
   LastReadState,
   MadhabKey,
   MuezzinId,
+  PreAdhanMinutes,
   PrayerAlertMode,
   PrayerTimeAdjustment,
+  ReadingTheme,
   ReciterId,
   TasbihState,
   TranslationLanguage,
@@ -50,6 +54,14 @@ const DEFAULT_SETTINGS: AppSettings = {
     total: 0,
   },
   dailyReflectionReminder: true,
+  appLanguage: 'en',
+  readingTheme: 'default',
+  preAdhanMinutes: 0,
+  jumuahKahfReminder: true,
+  stickyPrayerBar: false,
+  ayahNotes: {},
+  customDuas: [],
+  favoriteHadiths: [],
 };
 
 interface SettingsContextValue {
@@ -75,6 +87,15 @@ interface SettingsContextValue {
   toggleFavoriteDua: (duaId: string) => void;
   updateTasbih: (patch: Partial<TasbihState>) => void;
   setDailyReflectionReminder: (enabled: boolean) => void;
+  setAppLanguage: (lang: AppLanguage) => void;
+  setReadingTheme: (theme: ReadingTheme) => void;
+  setPreAdhanMinutes: (mins: PreAdhanMinutes) => void;
+  setJumuahKahfReminder: (enabled: boolean) => void;
+  setStickyPrayerBar: (enabled: boolean) => void;
+  setAyahNote: (surahNumber: number, ayahNumber: number, text: string) => void;
+  addCustomDua: (item: Omit<CustomDuaItem, 'id' | 'createdAt'>) => void;
+  deleteCustomDua: (id: string) => void;
+  toggleFavoriteHadith: (hadithNumber: number) => void;
   rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
 }
 
@@ -112,6 +133,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             },
             bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : prev.bookmarks,
             favoriteDuas: Array.isArray(parsed.favoriteDuas) ? parsed.favoriteDuas : prev.favoriteDuas,
+            ayahNotes:
+              parsed.ayahNotes && typeof parsed.ayahNotes === 'object'
+                ? parsed.ayahNotes
+                : prev.ayahNotes,
+            customDuas: Array.isArray(parsed.customDuas) ? parsed.customDuas : prev.customDuas,
+            favoriteHadiths: Array.isArray(parsed.favoriteHadiths)
+              ? parsed.favoriteHadiths
+              : prev.favoriteHadiths,
           }));
         }
       })
@@ -126,7 +155,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [settings, hydrated]);
 
   // Schedule native Adhan notifications when prayer-relevant settings change
-  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}|${settings.dailyReflectionReminder}`;
+  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}|${settings.dailyReflectionReminder}|${settings.preAdhanMinutes}|${settings.jumuahKahfReminder}|${settings.stickyPrayerBar}`;
 
   const rescheduleAdhanNotifications = useCallback(async () => {
     const result = await scheduleWeeklyAdhanNotifications(settingsRef.current);
@@ -285,6 +314,78 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setSettings((prev) => ({ ...prev, dailyReflectionReminder }));
   }, []);
 
+  const setAppLanguage = useCallback((appLanguage: AppLanguage) => {
+    setSettings((prev) => ({ ...prev, appLanguage }));
+  }, []);
+
+  const setReadingTheme = useCallback((readingTheme: ReadingTheme) => {
+    setSettings((prev) => ({ ...prev, readingTheme }));
+  }, []);
+
+  const setPreAdhanMinutes = useCallback((preAdhanMinutes: PreAdhanMinutes) => {
+    setSettings((prev) => ({ ...prev, preAdhanMinutes }));
+  }, []);
+
+  const setJumuahKahfReminder = useCallback((jumuahKahfReminder: boolean) => {
+    setSettings((prev) => ({ ...prev, jumuahKahfReminder }));
+  }, []);
+
+  const setStickyPrayerBar = useCallback((stickyPrayerBar: boolean) => {
+    setSettings((prev) => ({ ...prev, stickyPrayerBar }));
+  }, []);
+
+  const setAyahNote = useCallback(
+    (surahNumber: number, ayahNumber: number, text: string) => {
+      const key = `${surahNumber}:${ayahNumber}`;
+      const trimmed = text.trim();
+      setSettings((prev) => {
+        const nextNotes = { ...(prev.ayahNotes ?? {}) };
+        if (!trimmed) {
+          delete nextNotes[key];
+        } else {
+          nextNotes[key] = trimmed;
+        }
+        return { ...prev, ayahNotes: nextNotes };
+      });
+    },
+    []
+  );
+
+  const addCustomDua = useCallback(
+    (item: Omit<CustomDuaItem, 'id' | 'createdAt'>) => {
+      const newDua: CustomDuaItem = {
+        ...item,
+        id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        createdAt: Date.now(),
+      };
+      setSettings((prev) => ({
+        ...prev,
+        customDuas: [newDua, ...(prev.customDuas ?? [])],
+      }));
+    },
+    []
+  );
+
+  const deleteCustomDua = useCallback((id: string) => {
+    setSettings((prev) => ({
+      ...prev,
+      customDuas: (prev.customDuas ?? []).filter((d) => d.id !== id),
+    }));
+  }, []);
+
+  const toggleFavoriteHadith = useCallback((hadithNumber: number) => {
+    setSettings((prev) => {
+      const list = prev.favoriteHadiths ?? [];
+      const exists = list.includes(hadithNumber);
+      return {
+        ...prev,
+        favoriteHadiths: exists
+          ? list.filter((n) => n !== hadithNumber)
+          : [hadithNumber, ...list],
+      };
+    });
+  }, []);
+
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
@@ -309,6 +410,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleFavoriteDua,
       updateTasbih,
       setDailyReflectionReminder,
+      setAppLanguage,
+      setReadingTheme,
+      setPreAdhanMinutes,
+      setJumuahKahfReminder,
+      setStickyPrayerBar,
+      setAyahNote,
+      addCustomDua,
+      deleteCustomDua,
+      toggleFavoriteHadith,
       rescheduleAdhanNotifications,
     }),
     [
@@ -334,6 +444,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleFavoriteDua,
       updateTasbih,
       setDailyReflectionReminder,
+      setAppLanguage,
+      setReadingTheme,
+      setPreAdhanMinutes,
+      setJumuahKahfReminder,
+      setStickyPrayerBar,
+      setAyahNote,
+      addCustomDua,
+      deleteCustomDua,
+      toggleFavoriteHadith,
       rescheduleAdhanNotifications,
     ]
   );

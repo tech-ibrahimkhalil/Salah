@@ -3,7 +3,12 @@ import { Platform } from 'react-native';
 
 import { getMuezzin } from '@/src/data/audioCatalog';
 import { DAILY_REFLECTIONS } from '@/src/data/duas';
-import { getAdjustedPrayerTimesForDate, PRAYER_META } from '@/src/services/prayerService';
+import {
+  formatPrayerTime,
+  getAdjustedPrayerTimesForDate,
+  getDailySchedule,
+  PRAYER_META,
+} from '@/src/services/prayerService';
 import type { AppSettings, FardPrayerName, MuezzinId } from '@/src/types';
 
 export const ADHAN_CHANNEL_MAKKAH = 'adhan-makkah';
@@ -12,6 +17,10 @@ export const ADHAN_CHANNEL_ALAQSA = 'adhan-alaqsa';
 export const ADHAN_CHANNEL_ALAFASY = 'adhan-alafasy';
 export const VIBRATE_CHANNEL = 'prayer-vibrate';
 export const DAILY_REFLECTION_CHANNEL = 'daily-reflection';
+export const PRE_ADHAN_CHANNEL = 'pre-adhan-reminder';
+export const JUMUAH_KAHF_CHANNEL = 'jumuah-kahf-reminder';
+export const PRAYER_BAR_CHANNEL = 'prayer-countdown-bar';
+const STICKY_PRAYER_BAR_ID = 'salah-sticky-prayer-bar';
 
 function getAdhanChannelId(muezzinId: MuezzinId): string {
   switch (muezzinId) {
@@ -107,6 +116,31 @@ export async function ensureNotificationChannels(): Promise<void> {
       lightColor: '#E5C158',
       enableVibrate: false,
     });
+
+    await Notifications.setNotificationChannelAsync(PRE_ADHAN_CHANNEL, {
+      name: 'Pre-Adhan Reminders',
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      vibrationPattern: [0, 180, 120, 180],
+      lightColor: '#E5C158',
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(JUMUAH_KAHF_CHANNEL, {
+      name: 'Jumu‘ah Surah Al-Kahf Reminder',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      lightColor: '#064E3B',
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(PRAYER_BAR_CHANNEL, {
+      name: 'Prayer Schedule Bar',
+      importance: Notifications.AndroidImportance.LOW,
+      sound: null,
+      lightColor: '#064E3B',
+      enableVibrate: false,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    });
   } catch (err) {
     console.warn('Could not configure notification channels:', err);
   }
@@ -133,6 +167,49 @@ export async function requestNotificationPermissions(): Promise<boolean> {
   }
 }
 
+export async function syncStickyPrayerNotification(settings: AppSettings): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    if (!settings.stickyPrayerBar) {
+      await Notifications.dismissNotificationAsync(STICKY_PRAYER_BAR_ID).catch(() => {});
+      return;
+    }
+    const granted = await requestNotificationPermissions();
+    if (!granted) return;
+    await ensureNotificationChannels();
+
+    const now = new Date();
+    const summary = getDailySchedule(
+      settings.location,
+      now,
+      settings.calculationMethod,
+      settings.madhab,
+      settings.prayerAdjustments
+    );
+    const nextMeta = PRAYER_META[summary.nextPrayer];
+    const fardLine = summary.schedule
+      .filter((s) => s.isFard)
+      .map((s) => `${s.label} ${formatPrayerTime(s.time)}`)
+      .join(' • ');
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: STICKY_PRAYER_BAR_ID,
+      content: {
+        title: `Next: ${nextMeta.label} (${nextMeta.arabic}) at ${formatPrayerTime(summary.nextPrayerTime)}`,
+        body: fardLine,
+        sticky: true,
+        autoDismiss: false,
+        sound: false,
+        color: '#064E3B',
+        data: { type: 'prayer_bar' },
+      },
+      trigger: { channelId: PRAYER_BAR_CHANNEL },
+    });
+  } catch (err) {
+    console.warn('Could not sync sticky prayer bar:', err);
+  }
+}
+
 export async function scheduleWeeklyAdhanNotifications(
   settings: AppSettings
 ): Promise<{ scheduled: number; permissionGranted: boolean }> {
@@ -154,8 +231,8 @@ export async function scheduleWeeklyAdhanNotifications(
     const now = new Date();
     let scheduled = 0;
 
-    // Schedule next 7 days (max ~35 notifications, well below iOS's 64 limit)
-    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+    // Schedule next 5 days (max 25 prayer alerts — keeps total safely under iOS 64 limit)
+    for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
       const targetDate = new Date(now);
       targetDate.setDate(now.getDate() + dayOffset);
       const times = getAdjustedPrayerTimesForDate(
@@ -202,9 +279,76 @@ export async function scheduleWeeklyAdhanNotifications(
       }
     }
 
-    // Optional daily morning Hadith / Ayah reflection notification (07:30 AM local time)
-    if (settings.dailyReflectionReminder && DAILY_REFLECTIONS.length > 0) {
+    // Optional Pre-Adhan reminders (next 3 days, max 15 notifications)
+    if (settings.preAdhanMinutes > 0) {
+      for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
+        const targetDate = new Date(now);
+        targetDate.setDate(now.getDate() + dayOffset);
+        const times = getAdjustedPrayerTimesForDate(
+          settings.location,
+          targetDate,
+          settings.calculationMethod,
+          settings.madhab,
+          settings.prayerAdjustments
+        );
+
+        for (const prayerKey of FARD_PRAYERS) {
+          if (settings.prayerAlerts[prayerKey] === 'silent') continue;
+          const reminderTime = new Date(
+            times[prayerKey].getTime() - settings.preAdhanMinutes * 60 * 1000
+          );
+          if (reminderTime.getTime() <= now.getTime() + 5000) continue;
+          const meta = PRAYER_META[prayerKey];
+
+          await Notifications.scheduleNotificationAsync({
+            identifier: `salah-pre-${prayerKey}-${dayOffset}`,
+            content: {
+              title: `${meta.label} in ${settings.preAdhanMinutes} min`,
+              body: `Prepare for Wudu & Salah • ${settings.location.city}`,
+              sound: 'default',
+              color: '#C49A22',
+              data: { type: 'pre_adhan', prayer: prayerKey },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: reminderTime,
+              channelId: Platform.OS === 'android' ? PRE_ADHAN_CHANNEL : undefined,
+            },
+          });
+        }
+      }
+    }
+
+    // Optional Friday Surah Al-Kahf reminder (next Friday 09:00 AM local time)
+    if (settings.jumuahKahfReminder) {
       for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+        const friday = new Date(now);
+        friday.setDate(now.getDate() + dayOffset);
+        if (friday.getDay() !== 5) continue;
+        friday.setHours(9, 0, 0, 0);
+        if (friday.getTime() <= now.getTime() + 5000) continue;
+
+        await Notifications.scheduleNotificationAsync({
+          identifier: 'salah-jumuah-kahf',
+          content: {
+            title: 'Jumu‘ah Mubarak • Surah Al-Kahf',
+            body: 'Recite Surah Al-Kahf and send abundant Durood upon the Prophet ﷺ today.',
+            color: '#064E3B',
+            data: { type: 'jumuah_kahf' },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: friday,
+            channelId: Platform.OS === 'android' ? JUMUAH_KAHF_CHANNEL : undefined,
+          },
+        });
+        break;
+      }
+    }
+
+    // Optional daily morning Hadith / Ayah reflection notification (07:30 AM local time, next 5 days)
+    if (settings.dailyReflectionReminder && DAILY_REFLECTIONS.length > 0) {
+      for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
         const morning = new Date(now);
         morning.setDate(now.getDate() + dayOffset);
         morning.setHours(7, 30, 0, 0);
@@ -227,6 +371,8 @@ export async function scheduleWeeklyAdhanNotifications(
         });
       }
     }
+
+    await syncStickyPrayerNotification(settings);
 
     return { scheduled, permissionGranted: true };
   } catch (err) {

@@ -5,20 +5,12 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MiniAudioPlayer } from '@/src/components/MiniAudioPlayer';
 import { useAppTheme } from '@/src/context/ThemeContext';
+import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts } from '@/src/theme/colors';
 
 type TabRouteName = 'index' | 'quran' | 'duas' | 'tools' | 'settings';
 
-const TAB_CONFIG: {
-  name: TabRouteName;
-  label: string;
-}[] = [
-  { name: 'index', label: 'Salah' },
-  { name: 'quran', label: 'Quran' },
-  { name: 'duas', label: 'Duas' },
-  { name: 'tools', label: 'Qibla' },
-  { name: 'settings', label: 'Settings' },
-];
+const TAB_NAMES: TabRouteName[] = ['index', 'quran', 'duas', 'tools', 'settings'];
 
 interface CustomTabBarProps {
   state: {
@@ -83,8 +75,17 @@ function renderTabIcon(name: TabRouteName, focused: boolean, color: string) {
 
 function CustomTabBar({ state, emitter, navigateToTab, insets }: CustomTabBarProps) {
   const { colors } = useAppTheme();
+  const { t } = useAppStrings();
   const activeRouteName = state.routes[state.index]?.name;
   const bottomPad = Math.max(8, insets.bottom);
+
+  const labelMap: Record<TabRouteName, string> = {
+    index: t.tabSalah,
+    quran: t.tabQuran,
+    duas: t.tabDuas,
+    tools: t.tabQibla,
+    settings: t.tabSettings,
+  };
 
   return (
     <View style={{ backgroundColor: colors.background }}>
@@ -99,10 +100,10 @@ function CustomTabBar({ state, emitter, navigateToTab, insets }: CustomTabBarPro
             height: 56 + bottomPad,
           },
         ]}>
-        {TAB_CONFIG.map((tab) => {
-          const route = state.routes.find((r) => r.name === tab.name);
+        {TAB_NAMES.map((name) => {
+          const route = state.routes.find((r) => r.name === name);
           if (!route) return null;
-          const focused = activeRouteName === tab.name;
+          const focused = activeRouteName === name;
           const tint = focused ? colors.primary : colors.textMuted;
 
           const onPress = () => {
@@ -118,7 +119,7 @@ function CustomTabBar({ state, emitter, navigateToTab, insets }: CustomTabBarPro
 
           return (
             <Pressable
-              key={tab.name}
+              key={name}
               onPress={onPress}
               accessibilityRole="button"
               accessibilityState={focused ? { selected: true } : {}}
@@ -128,7 +129,7 @@ function CustomTabBar({ state, emitter, navigateToTab, insets }: CustomTabBarPro
               ) : (
                 <View style={styles.activeIndicatorPlaceholder} />
               )}
-              {renderTabIcon(tab.name, focused, tint)}
+              {renderTabIcon(name, focused, tint)}
               <Text
                 style={[
                   styles.tabLabel,
@@ -137,7 +138,7 @@ function CustomTabBar({ state, emitter, navigateToTab, insets }: CustomTabBarPro
                     fontFamily: focused ? Fonts.bold : Fonts.medium,
                   },
                 ]}>
-                {tab.label}
+                {labelMap[name]}
               </Text>
             </Pressable>
           );

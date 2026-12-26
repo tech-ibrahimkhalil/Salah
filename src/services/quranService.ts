@@ -172,3 +172,82 @@ export async function clearSurahCache(): Promise<number> {
 export async function getCachedSurahCount(): Promise<number> {
   return 114;
 }
+
+export interface QuranSearchResult {
+  surahNumber: number;
+  surahEnglishName: string;
+  surahArabicName: string;
+  numberInSurah: number;
+  globalNumber: number;
+  arabic: string;
+  translation: string;
+  translationBn: string;
+  juz: number;
+  page: number;
+}
+
+export function normalizeArabicForSearch(text: string): string {
+  return text
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase();
+}
+
+/**
+ * Instant offline full-text search across all 6,236 Ayahs in English, বাংলা, and Arabic.
+ */
+export function searchQuranAyahs(query: string, limit = 60): QuranSearchResult[] {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const lower = trimmed.toLowerCase();
+  const normAr = normalizeArabicForSearch(trimmed);
+  const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
+
+  const results: QuranSearchResult[] = [];
+  for (const meta of SURAHS) {
+    const rows = FULL_SURAHS_MAP[String(meta.number)] ?? [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const uthmani = r[4] || '';
+      const indopak = r[5] || '';
+      const en = r[6] || '';
+      const bn = r[7] || '';
+
+      let matched = false;
+      if (hasArabic) {
+        if (
+          normalizeArabicForSearch(uthmani).includes(normAr) ||
+          normalizeArabicForSearch(indopak).includes(normAr)
+        ) {
+          matched = true;
+        }
+      } else {
+        if (en.toLowerCase().includes(lower) || bn.includes(trimmed)) {
+          matched = true;
+        }
+      }
+
+      if (matched) {
+        results.push({
+          surahNumber: meta.number,
+          surahEnglishName: meta.englishName,
+          surahArabicName: meta.name,
+          numberInSurah: r[1],
+          globalNumber: r[0],
+          arabic: uthmani,
+          translation: en,
+          translationBn: bn,
+          juz: r[2],
+          page: r[3],
+        });
+        if (results.length >= limit) {
+          return results;
+        }
+      }
+    }
+  }
+  return results;
+}

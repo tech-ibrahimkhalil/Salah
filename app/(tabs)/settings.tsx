@@ -30,11 +30,13 @@ import { scheduleTestAdhanNotification } from '@/src/services/notificationServic
 import { CALCULATION_METHODS, FARD_PRAYERS, PRAYER_META } from '@/src/services/prayerService';
 import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranService';
 import { exportUserDataBackup, importUserDataBackup } from '@/src/services/updateService';
+import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { FardPrayerName, PrayerAlertMode, ThemeMode, TranslationLanguage } from '@/src/types';
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useAppTheme();
+  const { t } = useAppStrings();
   const {
     settings,
     scheduledCount,
@@ -47,6 +49,11 @@ export default function SettingsScreen() {
     setShowTranslation,
     setTranslationLanguage,
     setDailyReflectionReminder,
+    setAppLanguage,
+    setReadingTheme,
+    setPreAdhanMinutes,
+    setJumuahKahfReminder,
+    setStickyPrayerBar,
     rescheduleAdhanNotifications,
   } = useSettings();
   const { previewMuezzinId, adhanPlaying, togglePreviewMuezzin, stopAdhan } = useAudio();
@@ -138,10 +145,98 @@ export default function SettingsScreen() {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
-        <Text style={[styles.pageTitle, { color: colors.text }]}>Settings</Text>
+        <Text style={[styles.pageTitle, { color: colors.text }]}>{t.settingsTitle}</Text>
         <Text style={[styles.pageSub, { color: colors.textMuted }]}>
-          Adhan studio, prayer calculation & reading preferences
+          {t.settingsSub}
         </Text>
+
+        {/* App Language & Reading Comfort */}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          {t.sectionLanguageReading}
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.appLanguageTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {t.appLanguageSub}
+              </Text>
+            </View>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {(['en', 'bn'] as const).map((lng) => {
+                const active = (settings.appLanguage ?? 'en') === lng;
+                return (
+                  <Pressable
+                    key={lng}
+                    onPress={() => setAppLanguage(lng)}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: lng === 'bn' ? Fonts.banglaSemiBold : Fonts.semiBold,
+                        fontSize: 11,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {lng === 'en' ? 'English' : 'বাংলা'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.alertRow}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.readingThemeTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {t.readingThemeSub}
+              </Text>
+            </View>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {(
+                [
+                  { key: 'default', label: t.themeDefault },
+                  { key: 'sepia', label: t.themeSepia },
+                  { key: 'amoled', label: t.themeAmoled },
+                ] as const
+              ).map((rt) => {
+                const active = (settings.readingTheme ?? 'default') === rt.key;
+                return (
+                  <Pressable
+                    key={rt.key}
+                    onPress={() => setReadingTheme(rt.key)}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 10.5,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {rt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
 
         {statusMessage ? (
           <View
@@ -158,7 +253,7 @@ export default function SettingsScreen() {
 
         {/* Muezzin Adhan Studio */}
         <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
-          MUEZZIN ADHAN VOICE
+          {t.sectionMuezzin}
         </Text>
         <View
           style={[
@@ -236,7 +331,7 @@ export default function SettingsScreen() {
 
         {/* 5x Prayer Alert Controls */}
         <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
-          5 DAILY PRAYER ALERTS
+          {t.sectionPrayerAlerts}
         </Text>
         <View
           style={[
@@ -315,6 +410,89 @@ export default function SettingsScreen() {
             <Switch
               value={settings.dailyReflectionReminder}
               onValueChange={setDailyReflectionReminder}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          {/* Pre-Adhan Reminder */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.preAdhanTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {t.preAdhanSub}
+              </Text>
+            </View>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {([0, 10, 15] as const).map((mins) => {
+                const active = (settings.preAdhanMinutes ?? 0) === mins;
+                return (
+                  <Pressable
+                    key={mins}
+                    onPress={() => setPreAdhanMinutes(mins)}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 11,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {mins === 0 ? t.off : `${mins}m`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Jumu'ah Surah Al-Kahf Reminder */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.jumuahKahfTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {t.jumuahKahfSub}
+              </Text>
+            </View>
+            <Switch
+              value={settings.jumuahKahfReminder ?? true}
+              onValueChange={setJumuahKahfReminder}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          {/* Persistent Prayer Bar (Android) */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.stickyBarTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {t.stickyBarSub}
+              </Text>
+            </View>
+            <Switch
+              value={settings.stickyPrayerBar ?? false}
+              onValueChange={setStickyPrayerBar}
               trackColor={{ false: colors.border, true: colors.primary }}
               thumbColor={colors.goldBright}
             />

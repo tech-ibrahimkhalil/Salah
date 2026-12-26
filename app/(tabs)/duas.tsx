@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -22,6 +23,7 @@ import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { DUA_CATEGORIES, DUAS } from '@/src/data/duas';
+import { useAppStrings } from '@/src/i18n/translations';
 import {
   stopSpeaking,
   subscribeSpeech,
@@ -30,11 +32,12 @@ import {
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { DuaCategory } from '@/src/types';
 
-type FilterTab = 'All' | 'Favorites' | DuaCategory;
+type FilterTab = 'All' | 'Favorites' | 'My Duas' | DuaCategory;
 
 export default function DuasScreen() {
   const { colors } = useAppTheme();
-  const { settings, toggleFavoriteDua } = useSettings();
+  const { t } = useAppStrings();
+  const { settings, toggleFavoriteDua, addCustomDua, deleteCustomDua } = useSettings();
   const { stopAdhan, isPlaying, togglePlayPause } = useAudio();
 
   const [query, setQuery] = useState('');
@@ -43,6 +46,31 @@ export default function DuasScreen() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newArabic, setNewArabic] = useState('');
+  const [newTranslit, setNewTranslit] = useState('');
+  const [newTranslation, setNewTranslation] = useState('');
+
+  const myDuas = settings.customDuas ?? [];
+
+  const handleSaveCustomDua = () => {
+    const titleTrim = newTitle.trim();
+    const transTrim = newTranslation.trim();
+    if (!titleTrim || !transTrim) return;
+    addCustomDua({
+      title: titleTrim,
+      arabic: newArabic.trim(),
+      transliteration: newTranslit.trim(),
+      translation: transTrim,
+    });
+    setNewTitle('');
+    setNewArabic('');
+    setNewTranslit('');
+    setNewTranslation('');
+    setAddModalOpen(false);
+    setSelectedCategory('My Duas');
+  };
 
   useEffect(() => {
     const unsub = subscribeSpeech(setActiveSpeechId);
@@ -58,6 +86,9 @@ export default function DuasScreen() {
 
   const filteredDuas = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (selectedCategory === 'My Duas') {
+      return [];
+    }
     return DUAS.filter((d) => {
       if (selectedCategory === 'Favorites' && !settings.favoriteDuas.includes(d.id)) {
         return false;
@@ -80,6 +111,17 @@ export default function DuasScreen() {
     });
   }, [query, selectedCategory, settings.favoriteDuas]);
 
+  const filteredMyDuas = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return myDuas;
+    return myDuas.filter(
+      (d) =>
+        d.title.toLowerCase().includes(q) ||
+        d.translation.toLowerCase().includes(q) ||
+        d.arabic.includes(query.trim())
+    );
+  }, [myDuas, query]);
+
   const handleTapRepeat = (duaId: string, target: number) => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -101,7 +143,7 @@ export default function DuasScreen() {
     } catch {}
   };
 
-  const categories: FilterTab[] = ['All', 'Favorites', ...DUA_CATEGORIES];
+  const categories: FilterTab[] = ['All', 'Favorites', 'My Duas', ...DUA_CATEGORIES];
 
   return (
     <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
@@ -120,20 +162,25 @@ export default function DuasScreen() {
               <IslamicPattern color="#F2D67B" opacity={0.11} size={52} />
               <View style={styles.bannerRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.bannerEyebrow}>HISN AL-MUSLIM</Text>
-                  <Text style={styles.bannerTitle}>Duas & Adhkar</Text>
+                  <Text style={styles.bannerEyebrow}>{t.duasBannerEyebrow}</Text>
+                  <Text style={styles.bannerTitle}>{t.duasBannerTitle}</Text>
                   <Text style={styles.bannerSub}>
-                    {DUAS.length} authentic supplications with translation & counter
+                    {DUAS.length} {t.duasBannerSub}
                   </Text>
                 </View>
                 <Text style={styles.bannerArabic}>الدعاء</Text>
               </View>
             </LinearGradient>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={[styles.langHint, { color: colors.textMuted }]}>
-                Translation Language
-              </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Pressable
+                onPress={() => setAddModalOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Add personal Dua"
+                style={[styles.addDuaPill, { backgroundColor: colors.primary }]}>
+                <Ionicons name="add" size={15} color={colors.goldBright} />
+                <Text style={styles.addDuaPillText}>{t.addDua}</Text>
+              </Pressable>
               <LanguageTogglePill />
             </View>
 
@@ -146,7 +193,7 @@ export default function DuasScreen() {
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search Dua by topic, phrase, or source..."
+                placeholder={t.searchDuaPlaceholder}
                 placeholderTextColor={colors.textMuted}
                 style={[styles.searchInput, { color: colors.text }]}
               />
@@ -181,14 +228,25 @@ export default function DuasScreen() {
                         color={active ? '#F2D67B' : colors.gold}
                         style={{ marginRight: 4 }}
                       />
+                    ) : cat === 'My Duas' ? (
+                      <Ionicons
+                        name="create-outline"
+                        size={12}
+                        color={active ? '#F2D67B' : colors.gold}
+                        style={{ marginRight: 4 }}
+                      />
                     ) : null}
                     <Text
                       style={[
                         styles.chipText,
                         { color: active ? '#FAF6EE' : colors.textSecondary },
                       ]}>
-                      {cat === 'Favorites'
-                        ? `Favorites (${settings.favoriteDuas.length})`
+                      {cat === 'All'
+                        ? t.catAll
+                        : cat === 'Favorites'
+                        ? `${t.catFavorites} (${settings.favoriteDuas.length})`
+                        : cat === 'My Duas'
+                        ? `${t.catMyDuas} (${myDuas.length})`
                         : cat}
                     </Text>
                   </Pressable>
@@ -370,17 +428,91 @@ export default function DuasScreen() {
           );
         }}
         ListEmptyComponent={
-          <View style={styles.emptyBox}>
-            <Ionicons name="heart-outline" size={38} color={colors.textMuted} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>
-              No Duas found
-            </Text>
-            <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-              {selectedCategory === 'Favorites'
-                ? 'Tap the heart icon on any Dua to save it here.'
-                : 'Try adjusting your search or category filter.'}
-            </Text>
-          </View>
+          selectedCategory === 'My Duas' ? (
+            filteredMyDuas.length > 0 ? (
+              <View style={{ gap: 12 }}>
+                {filteredMyDuas.map((d) => (
+                  <View
+                    key={d.id}
+                    style={[
+                      styles.duaCard,
+                      { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+                    ]}>
+                    <View style={styles.duaTop}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.duaCategory, { color: colors.gold }]}>
+                          MY PERSONAL DUA
+                        </Text>
+                        <Text style={[styles.duaTitle, { color: colors.text }]}>
+                          {d.title}
+                        </Text>
+                      </View>
+                      <View style={styles.iconActions}>
+                        <Pressable
+                          onPress={() =>
+                            setSharePayload({
+                              title: d.title,
+                              arabic: d.arabic,
+                              translationEn: d.translation,
+                              reference: 'Personal Dua • Salah App',
+                            })
+                          }
+                          style={[styles.iconBtn, { backgroundColor: colors.surfaceElevated }]}>
+                          <Ionicons name="share-social-outline" size={16} color={colors.gold} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => deleteCustomDua(d.id)}
+                          style={[styles.iconBtn, { backgroundColor: colors.surfaceElevated }]}>
+                          <Ionicons name="trash-outline" size={16} color="#E06C75" />
+                        </Pressable>
+                      </View>
+                    </View>
+                    {d.arabic ? (
+                      <Text style={[styles.duaArabic, { color: colors.primary }]}>
+                        {d.arabic}
+                      </Text>
+                    ) : null}
+                    {d.transliteration ? (
+                      <Text style={[styles.duaTranslit, { color: colors.textSecondary }]}>
+                        {d.transliteration}
+                      </Text>
+                    ) : null}
+                    <Text style={[styles.duaTranslation, { color: colors.text }]}>
+                      {d.translation}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.emptyBox}>
+                <Ionicons name="create-outline" size={38} color={colors.gold} />
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                  {t.noMyDuasTitle}
+                </Text>
+                <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                  {t.noMyDuasSub}
+                </Text>
+                <Pressable
+                  onPress={() => setAddModalOpen(true)}
+                  style={[styles.emptyAddBtn, { backgroundColor: colors.primary }]}>
+                  <Ionicons name="add" size={16} color={colors.goldBright} />
+                  <Text style={styles.addDuaPillText}>{t.addPersonalDua}</Text>
+                </Pressable>
+              </View>
+            )
+          ) : (
+            <View style={styles.emptyBox}>
+              <Ionicons name="heart-outline" size={38} color={colors.textMuted} />
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                No Duas found
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                {selectedCategory === 'Favorites'
+                  ? 'Tap the heart icon on any Dua to save it here.'
+                  : 'Try adjusting your search or category filter.'}
+              </Text>
+            </View>
+          )
         }
       />
       <ShareCardModal
@@ -388,6 +520,91 @@ export default function DuasScreen() {
         payload={sharePayload}
         onClose={() => setSharePayload(null)}
       />
+
+      {/* Add Personal Dua Modal */}
+      <Modal
+        visible={addModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAddModalOpen(false)}>
+        <View style={styles.addModalBackdrop}>
+          <View
+            style={[
+              styles.addModalCard,
+              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            ]}>
+            <Text style={[styles.addModalTitle, { color: colors.text }]}>
+              {t.addPersonalDua}
+            </Text>
+            <TextInput
+              value={newTitle}
+              onChangeText={setNewTitle}
+              placeholder="Title (e.g. Dua for Parents) *"
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.modalField,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border, color: colors.text },
+              ]}
+            />
+            <TextInput
+              value={newArabic}
+              onChangeText={setNewArabic}
+              placeholder="Arabic text (optional)"
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.modalField,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border, color: colors.text, textAlign: 'right' },
+              ]}
+            />
+            <TextInput
+              value={newTranslit}
+              onChangeText={setNewTranslit}
+              placeholder="Transliteration (optional)"
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.modalField,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border, color: colors.text },
+              ]}
+            />
+            <TextInput
+              value={newTranslation}
+              onChangeText={setNewTranslation}
+              placeholder="Meaning / Personal Prayer *"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              style={[
+                styles.modalField,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border, color: colors.text, minHeight: 84, textAlignVertical: 'top' },
+              ]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+              <Pressable
+                onPress={() => setAddModalOpen(false)}
+                style={[styles.modalBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <Text style={{ fontFamily: Fonts.semiBold, fontSize: 12, color: colors.textSecondary }}>
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSaveCustomDua}
+                disabled={!newTitle.trim() || !newTranslation.trim()}
+                style={[
+                  styles.modalBtn,
+                  {
+                    backgroundColor:
+                      newTitle.trim() && newTranslation.trim()
+                        ? colors.primary
+                        : colors.border,
+                  },
+                ]}>
+                <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: '#FAF6EE' }}>
+                  Save Dua
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScreenContainer>
   );
 }
@@ -575,5 +792,57 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.regular,
     fontSize: 13,
     textAlign: 'center',
+  },
+  addDuaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: Radii.pill,
+  },
+  addDuaPillText: {
+    fontFamily: Fonts.bold,
+    fontSize: 12,
+    color: '#FAF6EE',
+  },
+  emptyAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: Radii.pill,
+    marginTop: 8,
+  },
+  addModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    justifyContent: 'center',
+    padding: Spacing.lg,
+  },
+  addModalCard: {
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    padding: Spacing.lg,
+    gap: 10,
+  },
+  addModalTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 16,
+    marginBottom: 2,
+  },
+  modalField: {
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+  },
+  modalBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: Radii.pill,
   },
 });

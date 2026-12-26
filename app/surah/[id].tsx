@@ -6,11 +6,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -31,23 +33,43 @@ import {
   type OfflineAudioStatus,
 } from '@/src/services/offlineMediaService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
-import type { AyahItem, SurahDetail } from '@/src/types';
+import { getReadingPalette } from '@/src/theme/readingThemes';
+import type { AyahItem, ReadingTheme, SurahDetail } from '@/src/types';
+
+const READING_THEME_DOTS: { key: ReadingTheme; color: string; border: string; label: string }[] = [
+  { key: 'default', color: '#0B3A2C', border: '#E5C158', label: 'Default' },
+  { key: 'sepia', color: '#F5EBD3', border: '#9C7316', label: 'Sepia' },
+  { key: 'amoled', color: '#000000', border: '#5CE4B4', label: 'AMOLED' },
+];
 
 export default function SurahReaderScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, ayah: ayahParam } = useLocalSearchParams<{ id: string; ayah?: string }>();
   const surahNumber = Math.max(1, Math.min(114, Number.parseInt(id ?? '1', 10) || 1));
+  const initialAyahTarget = ayahParam ? Number.parseInt(ayahParam, 10) : null;
   const meta = getSurahMeta(surahNumber);
 
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const {
     settings,
     setDefaultReciter,
     setArabicFontSize,
+    setReadingTheme,
+    setAyahNote,
     toggleBookmark,
     isBookmarked,
     setLastRead,
   } = useSettings();
-  const { quranTrack, isPlaying, playSurah, playVerse, togglePlayPause } = useAudio();
+  const palette = getReadingPalette(settings.readingTheme ?? 'default', colors, isDark);
+  const {
+    quranTrack,
+    isPlaying,
+    repeatCount,
+    repeatIteration,
+    cycleRepeatCount,
+    playSurah,
+    playVerse,
+    togglePlayPause,
+  } = useAudio();
 
   const [surah, setSurah] = useState<SurahDetail | null>(null);
   const [source, setSource] = useState<'cache' | 'network' | 'offline' | null>(null);
@@ -58,6 +80,9 @@ export default function SurahReaderScreen() {
   const [showReciters, setShowReciters] = useState(false);
   const [audioOfflineStatus, setAudioOfflineStatus] = useState<OfflineAudioStatus>('online');
   const [downloadingAudio, setDownloadingAudio] = useState(false);
+  const [noteAyah, setNoteAyah] = useState<AyahItem | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const didInitialScrollRef = useRef(false);
 
   useEffect(() => {
     setAudioOfflineStatus(isSurahAudioOffline(settings.defaultReciter, surahNumber));
@@ -99,8 +124,25 @@ export default function SurahReaderScreen() {
   }, [surahNumber, setLastRead]);
 
   useEffect(() => {
+    didInitialScrollRef.current = false;
     loadSurah();
   }, [loadSurah]);
+
+  // Deep-link scroll to target Ayah when opened from Offline Quran Search
+  useEffect(() => {
+    if (!surah || !initialAyahTarget || didInitialScrollRef.current) return;
+    const idx = surah.ayahs.findIndex((a) => a.numberInSurah === initialAyahTarget);
+    if (idx < 0) return;
+    didInitialScrollRef.current = true;
+    const t = setTimeout(() => {
+      flatListRef.current?.scrollToIndex({
+        index: idx,
+        animated: true,
+        viewPosition: 0.2,
+      });
+    }, 220);
+    return () => clearTimeout(t);
+  }, [surah, initialAyahTarget]);
 
   // Auto-scroll to currently reciting Ayah during verse-by-verse playback
   useEffect(() => {
@@ -140,12 +182,12 @@ export default function SurahReaderScreen() {
     quranTrack?.surahNumber === surahNumber && quranTrack.mode === 'surah' && isPlaying;
 
   return (
-    <ScreenContainer includeBottom style={[styles.safe, { backgroundColor: colors.background }]}>
+    <ScreenContainer includeBottom style={[styles.safe, { backgroundColor: palette.screenBg }]}>
       {/* Top Navigation Bar */}
       <View
         style={[
           styles.navBar,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          { backgroundColor: palette.cardBg, borderBottomColor: palette.cardBorder },
         ]}>
         <Pressable
           onPress={() => router.back()}
@@ -154,16 +196,37 @@ export default function SurahReaderScreen() {
         </Pressable>
 
         <View style={styles.navCenter}>
-          <Text style={[styles.navTitle, { color: colors.text }]} numberOfLines={1}>
+          <Text style={[styles.navTitle, { color: palette.textPrimary }]} numberOfLines={1}>
             {meta?.englishName ?? `Surah ${surahNumber}`}
           </Text>
-          <Text style={[styles.navSubtitle, { color: colors.textMuted }]}>
+          <Text style={[styles.navSubtitle, { color: palette.textMuted }]}>
             {meta?.revelationType ?? ''} • {meta?.numberOfAyahs ?? 0} Ayahs
             {source === 'cache' || source === 'offline' ? ' • Offline' : ''}
           </Text>
         </View>
 
         <View style={styles.navActions}>
+          <View style={styles.themeDotsWrap}>
+            {READING_THEME_DOTS.map((d) => {
+              const active = (settings.readingTheme ?? 'default') === d.key;
+              return (
+                <Pressable
+                  key={d.key}
+                  onPress={() => setReadingTheme(d.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${d.label} reading theme`}
+                  style={[
+                    styles.themeDot,
+                    {
+                      backgroundColor: d.color,
+                      borderColor: active ? d.border : 'rgba(150,150,150,0.4)',
+                      borderWidth: active ? 2 : 1,
+                    },
+                  ]}
+                />
+              );
+            })}
+          </View>
           <Pressable
             onPress={() => setArabicFontSize(settings.arabicFontSize - 2)}
             style={[styles.fontBtn, { backgroundColor: colors.surfaceElevated }]}>
@@ -177,11 +240,11 @@ export default function SurahReaderScreen() {
         </View>
       </View>
 
-      {/* Toolbar Controls */}
+      {/* Toolbar Controls (Single clean row at 412px) */}
       <View
         style={[
           styles.toolbar,
-          { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle },
+          { backgroundColor: palette.cardBg, borderBottomColor: palette.cardBorder },
         ]}>
         <Pressable
           onPress={() => {
@@ -199,7 +262,7 @@ export default function SurahReaderScreen() {
           ]}>
           <Ionicons
             name={isThisSurahPlaying ? 'pause' : 'play'}
-            size={13}
+            size={12}
             color={colors.goldBright}
           />
           <Text style={styles.toolPlayText}>
@@ -218,8 +281,33 @@ export default function SurahReaderScreen() {
               borderColor: showReciters ? colors.gold : colors.goldBorder,
             },
           ]}>
-          <Ionicons name="mic-outline" size={13} color={colors.gold} />
-          <Text style={[styles.toolPillText, { color: colors.text }]}>Qari</Text>
+          <Ionicons name="mic-outline" size={12} color={colors.gold} />
+          <Text style={[styles.toolPillText, { color: palette.textPrimary }]}>Qari</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={cycleRepeatCount}
+          accessibilityRole="button"
+          accessibilityLabel="Cycle Hifz Ayah repeat count"
+          style={[
+            styles.toolPillBtn,
+            {
+              backgroundColor: repeatCount !== 1 ? colors.primarySoft : colors.surfaceElevated,
+              borderColor: repeatCount !== 1 ? colors.primary : colors.border,
+            },
+          ]}>
+          <Ionicons
+            name="repeat"
+            size={12}
+            color={repeatCount !== 1 ? colors.primary : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.toolPillText,
+              { color: repeatCount !== 1 ? colors.primary : palette.textPrimary },
+            ]}>
+            {repeatCount === 0 ? '∞' : `${repeatCount}×`}
+          </Text>
         </Pressable>
 
         {audioOfflineStatus !== 'online' ? (
@@ -231,9 +319,9 @@ export default function SurahReaderScreen() {
               styles.toolPillBtn,
               { backgroundColor: colors.primarySoft, borderColor: colors.primary },
             ]}>
-            <Ionicons name="checkmark-circle" size={13} color={colors.primary} />
+            <Ionicons name="checkmark-circle" size={12} color={colors.primary} />
             <Text style={[styles.toolPillText, { color: colors.primary }]}>
-              {audioOfflineStatus === 'inbuilt' ? 'Offline' : 'Saved'}
+              {audioOfflineStatus === 'inbuilt' ? 'Off' : 'Saved'}
             </Text>
           </View>
         ) : (
@@ -255,13 +343,10 @@ export default function SurahReaderScreen() {
             ) : (
               <Ionicons
                 name={Platform.OS === 'web' ? 'cloud-outline' : 'cloud-download-outline'}
-                size={13}
+                size={12}
                 color={colors.gold}
               />
             )}
-            <Text style={[styles.toolPillText, { color: colors.textSecondary }]}>
-              Online
-            </Text>
           </Pressable>
         )}
 
@@ -334,7 +419,19 @@ export default function SurahReaderScreen() {
           data={surah.ayahs}
           keyExtractor={(item) => String(item.numberInSurah)}
           contentContainerStyle={styles.listContent}
-          onScrollToIndexFailed={() => {}}
+          onScrollToIndexFailed={(info) => {
+            flatListRef.current?.scrollToOffset({
+              offset: Math.max(0, info.averageItemLength * info.index),
+              animated: false,
+            });
+            setTimeout(() => {
+              flatListRef.current?.scrollToIndex({
+                index: info.index,
+                animated: true,
+                viewPosition: 0.2,
+              });
+            }, 180);
+          }}
           ListHeaderComponent={
             <LinearGradient
               colors={colors.heroGradient}
@@ -361,29 +458,38 @@ export default function SurahReaderScreen() {
               quranTrack.mode === 'verse' &&
               quranTrack.ayahNumber === item.numberInSurah;
             const marked = isBookmarked(surahNumber, item.numberInSurah);
+            const noteKey = `${surahNumber}:${item.numberInSurah}`;
+            const savedNote = settings.ayahNotes?.[noteKey] ?? '';
 
             return (
               <View
                 style={[
                   styles.ayahCard,
                   {
-                    backgroundColor: activeVerse ? colors.goldSoft : colors.surface,
-                    borderColor: activeVerse ? colors.gold : colors.border,
+                    backgroundColor: activeVerse ? colors.goldSoft : palette.cardBg,
+                    borderColor: activeVerse ? palette.goldColor : palette.cardBorder,
                   },
                 ]}>
                 <View style={styles.ayahHeader}>
                   <StarMedallion
                     label={item.numberInSurah}
                     size={34}
-                    strokeColor={activeVerse ? colors.gold : colors.primary}
-                    fillColor={activeVerse ? colors.surface : colors.primarySoft}
-                    textColor={activeVerse ? colors.gold : colors.primary}
+                    strokeColor={activeVerse ? palette.goldColor : colors.primary}
+                    fillColor={activeVerse ? palette.cardBg : colors.primarySoft}
+                    textColor={activeVerse ? palette.goldColor : colors.primary}
                   />
 
                   <View style={styles.ayahMetaInfo}>
-                    <Text style={[styles.ayahMetaText, { color: colors.textMuted }]}>
-                      Juz {item.juz} • Page {item.page}
+                    <Text style={[styles.ayahMetaText, { color: palette.textMuted }]}>
+                      Juz {item.juz} • P.{item.page}
                     </Text>
+                    {activeVerse && repeatCount !== 1 ? (
+                      <Text style={[styles.repeatPassText, { color: palette.goldColor }]}>
+                        {repeatCount === 0
+                          ? `Loop ∞ • #${repeatIteration}`
+                          : `Pass ${repeatIteration}/${repeatCount}`}
+                      </Text>
+                    ) : null}
                   </View>
 
                   <View style={styles.ayahActions}>
@@ -464,6 +570,28 @@ export default function SurahReaderScreen() {
                     </Pressable>
 
                     <Pressable
+                      onPress={() => {
+                        setNoteAyah(item);
+                        setNoteDraft(savedNote);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add or edit personal Ayah note"
+                      style={[
+                        styles.ayahActionBtn,
+                        {
+                          backgroundColor: savedNote
+                            ? colors.goldSoft
+                            : colors.surfaceElevated,
+                        },
+                      ]}>
+                      <Ionicons
+                        name={savedNote ? 'document-text' : 'create-outline'}
+                        size={14}
+                        color={savedNote ? palette.goldColor : colors.textSecondary}
+                      />
+                    </Pressable>
+
+                    <Pressable
                       onPress={() =>
                         setSharePayload({
                           title: surah.englishName,
@@ -480,7 +608,7 @@ export default function SurahReaderScreen() {
                       <Ionicons
                         name="share-social-outline"
                         size={14}
-                        color={colors.gold}
+                        color={palette.goldColor}
                       />
                     </Pressable>
                   </View>
@@ -490,7 +618,7 @@ export default function SurahReaderScreen() {
                   style={[
                     styles.arabicText,
                     {
-                      color: colors.text,
+                      color: palette.arabicColor,
                       fontSize: settings.arabicFontSize,
                       lineHeight: Math.round(settings.arabicFontSize * 1.95),
                     },
@@ -502,7 +630,7 @@ export default function SurahReaderScreen() {
                   <View style={{ gap: 6 }}>
                     {settings.translationLanguage === 'en' ||
                     settings.translationLanguage === 'both' ? (
-                      <Text style={[styles.translationText, { color: colors.textSecondary }]}>
+                      <Text style={[styles.translationText, { color: palette.textSecondary }]}>
                         {item.translation}
                       </Text>
                     ) : null}
@@ -513,7 +641,7 @@ export default function SurahReaderScreen() {
                         style={[
                           styles.translationText,
                           {
-                            color: colors.textSecondary,
+                            color: palette.textSecondary,
                             fontFamily: Fonts.bangla,
                             lineHeight: 24,
                           },
@@ -522,6 +650,26 @@ export default function SurahReaderScreen() {
                       </Text>
                     ) : null}
                   </View>
+                ) : null}
+
+                {savedNote ? (
+                  <Pressable
+                    onPress={() => {
+                      setNoteAyah(item);
+                      setNoteDraft(savedNote);
+                    }}
+                    style={[
+                      styles.savedNoteBox,
+                      {
+                        backgroundColor: colors.goldSoft,
+                        borderColor: colors.goldBorder,
+                      },
+                    ]}>
+                    <Ionicons name="document-text-outline" size={13} color={palette.goldColor} />
+                    <Text style={[styles.savedNoteText, { color: palette.textPrimary }]}>
+                      {savedNote}
+                    </Text>
+                  </Pressable>
                 ) : null}
               </View>
             );
@@ -535,6 +683,75 @@ export default function SurahReaderScreen() {
         payload={sharePayload}
         onClose={() => setSharePayload(null)}
       />
+
+      {/* Personal Ayah Note Editor Modal */}
+      <Modal
+        visible={Boolean(noteAyah)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNoteAyah(null)}>
+        <View style={styles.noteModalBackdrop}>
+          <View
+            style={[
+              styles.noteModalCard,
+              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            ]}>
+            <Text style={[styles.noteModalTitle, { color: colors.text }]}>
+              Ayah Note • {surah?.englishName ?? ''} {surahNumber}:{noteAyah?.numberInSurah}
+            </Text>
+            <TextInput
+              value={noteDraft}
+              onChangeText={setNoteDraft}
+              placeholder="Write your reflection, tafsir summary, or personal reminder..."
+              placeholderTextColor={colors.textMuted}
+              multiline
+              style={[
+                styles.noteInput,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+            <View style={styles.noteActionsRow}>
+              {noteAyah && settings.ayahNotes?.[`${surahNumber}:${noteAyah.numberInSurah}`] ? (
+                <Pressable
+                  onPress={() => {
+                    if (noteAyah) setAyahNote(surahNumber, noteAyah.numberInSurah, '');
+                    setNoteAyah(null);
+                  }}
+                  style={[styles.noteBtn, { backgroundColor: colors.surfaceElevated }]}>
+                  <Text style={{ fontFamily: Fonts.semiBold, fontSize: 12, color: '#E06C75' }}>
+                    Delete
+                  </Text>
+                </Pressable>
+              ) : (
+                <View />
+              )}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable
+                  onPress={() => setNoteAyah(null)}
+                  style={[styles.noteBtn, { backgroundColor: colors.surfaceElevated }]}>
+                  <Text style={{ fontFamily: Fonts.semiBold, fontSize: 12, color: colors.textSecondary }}>
+                    Cancel
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    if (noteAyah) setAyahNote(surahNumber, noteAyah.numberInSurah, noteDraft);
+                    setNoteAyah(null);
+                  }}
+                  style={[styles.noteBtn, { backgroundColor: colors.primary }]}>
+                  <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: '#FAF6EE' }}>
+                    Save Note
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScreenContainer>
   );
 }
@@ -569,7 +786,74 @@ const styles = StyleSheet.create({
   },
   navActions: {
     flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  themeDotsWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginRight: 2,
+  },
+  themeDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
+  repeatPassText: {
+    fontFamily: Fonts.bold,
+    fontSize: 10,
+    marginTop: 1,
+  },
+  savedNoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: 6,
+    marginTop: 10,
+    padding: 10,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+  },
+  savedNoteText: {
+    flex: 1,
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  noteModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    justifyContent: 'center',
+    padding: Spacing.lg,
+  },
+  noteModalCard: {
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    padding: Spacing.lg,
+    gap: 12,
+  },
+  noteModalTitle: {
+    fontFamily: Fonts.bold,
+    fontSize: 15,
+  },
+  noteInput: {
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    padding: 12,
+    minHeight: 100,
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    textAlignVertical: 'top',
+  },
+  noteActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  noteBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radii.pill,
   },
   fontBtn: {
     paddingHorizontal: 10,

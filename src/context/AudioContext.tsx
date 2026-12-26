@@ -18,7 +18,7 @@ import {
 import { getSurahMeta } from '@/src/data/surahs';
 import { getLocalSurahAudioSource } from '@/src/services/offlineMediaService';
 import { stopSpeaking } from '@/src/services/speechService';
-import type { MuezzinId, ReciterId } from '@/src/types';
+import type { AyahRepeatCount, MuezzinId, ReciterId } from '@/src/types';
 
 export interface ActiveQuranTrack {
   mode: 'surah' | 'verse';
@@ -48,6 +48,8 @@ interface AudioContextValue {
   currentTime: number;
   duration: number;
   audioError: string | null;
+  repeatCount: AyahRepeatCount;
+  repeatIteration: number;
 
   // Adhan playback state
   activeAdhan: ActiveAdhanState | null;
@@ -55,13 +57,16 @@ interface AudioContextValue {
   previewMuezzinId: MuezzinId | null;
 
   // Controls
+  setRepeatCount: (count: AyahRepeatCount) => void;
+  cycleRepeatCount: () => void;
   playSurah: (surahNumber: number, reciterId: ReciterId) => Promise<void>;
   playVerse: (
     surahNumber: number,
     ayahNumber: number,
     globalAyahNumber: number,
     reciterId: ReciterId,
-    autoAdvance?: boolean
+    autoAdvance?: boolean,
+    isRepeatReplay?: boolean
   ) => Promise<void>;
   togglePlayPause: () => void;
   stopQuran: () => void;
@@ -279,6 +284,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [repeatCount, setRepeatCountState] = useState<AyahRepeatCount>(1);
+  const [repeatIteration, setRepeatIteration] = useState(1);
 
   const [activeAdhan, setActiveAdhan] = useState<ActiveAdhanState | null>(null);
   const [adhanPlaying, setAdhanPlaying] = useState(false);
@@ -288,6 +295,10 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const adhanAdapterRef = useRef<PlayerAdapter | null>(null);
   const quranTrackRef = useRef<ActiveQuranTrack | null>(null);
   quranTrackRef.current = quranTrack;
+  const repeatCountRef = useRef<AyahRepeatCount>(1);
+  repeatCountRef.current = repeatCount;
+  const repeatIterationRef = useRef(1);
+  repeatIterationRef.current = repeatIteration;
 
   const playVerseInternalRef = useRef<
     ((
@@ -295,9 +306,27 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       ayahNumber: number,
       globalAyahNumber: number,
       reciterId: ReciterId,
-      autoAdvance?: boolean
+      autoAdvance?: boolean,
+      isRepeatReplay?: boolean
     ) => Promise<void>) | null
   >(null);
+
+  const setRepeatCount = useCallback((count: AyahRepeatCount) => {
+    repeatCountRef.current = count;
+    setRepeatCountState(count);
+    repeatIterationRef.current = 1;
+    setRepeatIteration(1);
+  }, []);
+
+  const cycleRepeatCount = useCallback(() => {
+    setRepeatCountState((prev) => {
+      const next: AyahRepeatCount = prev === 1 ? 3 : prev === 3 ? 5 : prev === 5 ? 0 : 1;
+      repeatCountRef.current = next;
+      repeatIterationRef.current = 1;
+      setRepeatIteration(1);
+      return next;
+    });
+  }, []);
 
   // Configure native audio mode once
   useEffect(() => {
@@ -323,18 +352,39 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         if (
           track &&
           track.mode === 'verse' &&
-          track.autoAdvance &&
           track.ayahNumber !== undefined &&
-          track.globalAyahNumber !== undefined &&
-          track.ayahNumber < track.totalAyahs
+          track.globalAyahNumber !== undefined
         ) {
-          playVerseInternalRef.current?.(
-            track.surahNumber,
-            track.ayahNumber + 1,
-            track.globalAyahNumber + 1,
-            track.reciterId,
-            true
-          );
+          const targetRepeat = repeatCountRef.current;
+          const curIter = repeatIterationRef.current;
+          if (targetRepeat === 0 || curIter < targetRepeat) {
+            const nextIter = curIter + 1;
+            repeatIterationRef.current = nextIter;
+            setRepeatIteration(nextIter);
+            playVerseInternalRef.current?.(
+              track.surahNumber,
+              track.ayahNumber,
+              track.globalAyahNumber,
+              track.reciterId,
+              track.autoAdvance,
+              true
+            );
+          } else if (track.autoAdvance && track.ayahNumber < track.totalAyahs) {
+            repeatIterationRef.current = 1;
+            setRepeatIteration(1);
+            playVerseInternalRef.current?.(
+              track.surahNumber,
+              track.ayahNumber + 1,
+              track.globalAyahNumber + 1,
+              track.reciterId,
+              true,
+              false
+            );
+          } else {
+            repeatIterationRef.current = 1;
+            setRepeatIteration(1);
+            setIsPlaying(false);
+          }
         } else {
           setIsPlaying(false);
         }
@@ -407,13 +457,18 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       ayahNumber: number,
       globalAyahNumber: number,
       reciterId: ReciterId,
-      autoAdvance = true
+      autoAdvance = true,
+      isRepeatReplay = false
     ) => {
       const meta = getSurahMeta(surahNumber);
       if (!meta) return;
       stopAdhan();
       stopSpeaking().catch(() => {});
       setAudioError(null);
+      if (!isRepeatReplay) {
+        repeatIterationRef.current = 1;
+        setRepeatIteration(1);
+      }
       const track: ActiveQuranTrack = {
         mode: 'verse',
         surahNumber: meta.number,
@@ -531,9 +586,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       currentTime,
       duration,
       audioError,
+      repeatCount,
+      repeatIteration,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
+      setRepeatCount,
+      cycleRepeatCount,
       playSurah,
       playVerse,
       togglePlayPause,
@@ -551,9 +610,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       currentTime,
       duration,
       audioError,
+      repeatCount,
+      repeatIteration,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
+      setRepeatCount,
+      cycleRepeatCount,
       playSurah,
       playVerse,
       togglePlayPause,

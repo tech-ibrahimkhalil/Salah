@@ -137,6 +137,20 @@ function AppShell() {
             animation: 'fade',
           }}
         />
+        <Stack.Screen
+          name="hadith"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
+        <Stack.Screen
+          name="hajj-umrah"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
       </Stack>
       <AdhanOverlayModal />

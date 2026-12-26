@@ -39,6 +39,7 @@ import {
   getDistanceToKaabaKm,
   getQiblaBearing,
 } from '@/src/services/prayerService';
+import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 
 type ToolTab = 'qibla' | 'tasbih' | 'calendar';
@@ -1023,6 +1024,7 @@ function TasbihPanel() {
 export default function ToolsScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { colors } = useAppTheme();
+  const { t } = useAppStrings();
   const [activeTab, setActiveTab] = useState<ToolTab>(
     tab === 'tasbih' || tab === 'calendar' ? tab : 'qibla'
   );
@@ -1039,10 +1041,10 @@ export default function ToolsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
         <Text style={[styles.pageTitle, { color: colors.text }]}>
-          Islamic Tools
+          {t.toolsTitle}
         </Text>
         <Text style={[styles.pageSub, { color: colors.textMuted }]}>
-          Qibla direction, Digital Tasbih & Hijri calendar
+          {t.toolsSub}
         </Text>
 
         {/* Segmented Control */}
@@ -1053,9 +1055,9 @@ export default function ToolsScreen() {
           ]}>
           {(
             [
-              { key: 'qibla', label: 'Qibla', icon: 'compass-outline' },
-              { key: 'tasbih', label: 'Tasbih', icon: 'radio-button-on-outline' },
-              { key: 'calendar', label: 'Calendar', icon: 'calendar-outline' },
+              { key: 'qibla', label: t.toolQibla, icon: 'compass-outline' },
+              { key: 'tasbih', label: t.toolTasbih, icon: 'radio-button-on-outline' },
+              { key: 'calendar', label: t.toolCalendar, icon: 'calendar-outline' },
             ] as {
               key: ToolTab;
               label: string;
