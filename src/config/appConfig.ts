@@ -5,7 +5,7 @@ const extra = (Constants.expoConfig?.extra ?? {}) as {
   githubRepo?: string;
 };
 
-export const APP_VERSION: string = Constants.expoConfig?.version ?? '1.1.0';
+export const APP_VERSION: string = Constants.expoConfig?.version ?? '1.2.0';
 export const ANDROID_PACKAGE: string =
   Constants.expoConfig?.android?.package ?? 'com.ibrahimkhalil.salah';
 export const GITHUB_OWNER: string = extra.githubOwner ?? 'tech-ibrahimkhalil';

@@ -17,6 +17,7 @@ import {
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
+import { ShareCardModal, type ShareCardPayload } from '@/src/components/ShareCardModal';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -40,6 +41,7 @@ export default function DuasScreen() {
   const [selectedCategory, setSelectedCategory] = useState<FilterTab>('All');
   const [repeatCounts, setRepeatCounts] = useState<Record<string, number>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -267,6 +269,19 @@ export default function DuasScreen() {
                     />
                   </Pressable>
                   <Pressable
+                    onPress={() =>
+                      setSharePayload({
+                        title: item.title,
+                        arabic: item.arabic,
+                        translationEn: item.translation,
+                        translationBn: item.translationBn,
+                        reference: item.reference,
+                      })
+                    }
+                    style={[styles.iconBtn, { backgroundColor: colors.surfaceElevated }]}>
+                    <Ionicons name="share-social-outline" size={16} color={colors.gold} />
+                  </Pressable>
+                  <Pressable
                     onPress={() => toggleFavoriteDua(item.id)}
                     style={[
                       styles.iconBtn,
@@ -367,6 +382,11 @@ export default function DuasScreen() {
             </Text>
           </View>
         }
+      />
+      <ShareCardModal
+        visible={Boolean(sharePayload)}
+        payload={sharePayload}
+        onClose={() => setSharePayload(null)}
       />
     </ScreenContainer>
   );

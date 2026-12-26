@@ -1,0 +1,105 @@
+name: Deploy Web App (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Salah Web/PWA
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export Expo Web bundle for /Salah
+        env:
+          EXPO_BASE_URL: /Salah
+        run: npx expo export --platform web
+
+      - name: Post-process PWA manifest, icons & SPA fallback
+        shell: bash
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const distDir = path.join(process.cwd(), 'dist');
+          fs.writeFileSync(path.join(distDir, '.nojekyll'), '');
+          fs.copyFileSync(path.join(process.cwd(), 'assets/images/icon.png'), path.join(distDir, 'icon.png'));
+
+          const manifest = {
+            name: 'Salah — Call for Prayer, Call for Jannah',
+            short_name: 'Salah',
+            description: 'Offline-first Islamic companion: Prayer Times, Adhan, 3-in-1 Quran, Duas, Qibla, Tasbih, Ramadan, Zakat & Khatam.',
+            start_url: '/Salah/',
+            scope: '/Salah/',
+            display: 'standalone',
+            orientation: 'portrait',
+            theme_color: '#0D352B',
+            background_color: '#0D352B',
+            icons: [
+              {
+                src: '/Salah/icon.png',
+                sizes: '1024x1024',
+                type: 'image/png',
+                purpose: 'any maskable',
+              },
+            ],
+          };
+          fs.writeFileSync(path.join(distDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+          const indexPath = path.join(distDir, 'index.html');
+          let html = fs.readFileSync(indexPath, 'utf8');
+          const pwaTags = [
+            '<meta name="theme-color" content="#0D352B" />',
+            '<meta name="apple-mobile-web-app-capable" content="yes" />',
+            '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
+            '<meta name="apple-mobile-web-app-title" content="Salah" />',
+            '<link rel="manifest" href="/Salah/manifest.json" />',
+            '<link rel="apple-touch-icon" href="/Salah/icon.png" />',
+          ].join('\n    ');
+
+          if (!html.includes('manifest.json')) {
+            html = html.replace('</head>', `    ${pwaTags}\n  </head>`);
+          }
+          fs.writeFileSync(indexPath, html, 'utf8');
+          fs.copyFileSync(indexPath, path.join(distDir, '404.html'));
+          console.log('Prepared dist/ for GitHub Pages PWA deployment.');
+          EOF
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

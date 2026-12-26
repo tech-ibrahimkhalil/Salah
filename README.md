@@ -12,6 +12,7 @@
   [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-064E3B?style=flat-square&logo=typescript&logoColor=E5C158)](https://www.typescriptlang.org)
   [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20Web-E5C158?style=flat-square&labelColor=064E3B)](https://github.com/tech-ibrahimkhalil/Salah)
 
+  ### 🌐 [Open Live Web / iPhone PWA App](https://tech-ibrahimkhalil.github.io/Salah/)
   ### 📥 [Download Latest Android APK (GitHub Releases)](https://github.com/tech-ibrahimkhalil/Salah/releases/latest)
   ### 📄 [View / Download Full App UI & Feature Preview (PDF)](docs/Salah-App-Preview.pdf)
 </div>
@@ -68,6 +69,16 @@
   - **Selected Day Logger**: Mark each prayer **On Time**, **Qaza Done**, or **Missed**, and log optional **Sunnah / Wajib / Nafl Rakats**.
   - **Pending Qaza Tracker**: Tracks missed prayers with 1-tap **Mark Qaza Done**.
   - **Weekly / Monthly / Yearly Overview**: 4 KPI cards (Prayed On Time, Qaza Completed, Missed / Pending Fard Rakats, Total Rakats), stacked SVG bar charts, streak counter & per-prayer consistency bars.
+
+### 🌙 Islamic Essentials & Sharing (`v1.2.0`)
+- **Ramadan & Fasting Mode**: Sahri/Iftar live countdown, Sahri Niyyah & Iftar Dua (AR/EN/বাংলা + Audio), and interactive 30-day fasting tracker.
+- **99 Names of Allah (Asma-ul-Husna)**: Complete 99 Names with Amiri Arabic calligraphy, EN/বাংলা transliteration, meanings, reflections, search & audio.
+- **Zakat Calculator**: Supports **BDT (`৳`)**, **USD (`$`)**, and **SAR (`﷼`)**, Silver/Gold Nisab basis, Bhori/Gram units, editable rates & instant 2.5% calculation.
+- **Khatam Quran Planner**: 15/30/60/90-day goal presets, daily & per-Salah page targets, quick `+4 Pages` / `+1 Para` counters, and 30-Para checklist.
+- **Share Ayah / Dua Cards**: Emerald & Gold quote cards (native Share or PNG download on Web).
+- **Nearby Masjid Finder**: 1-tap map search on the Qibla tab (`Google Maps` / `Apple Maps`).
+- **Daily Morning Reflection Reminders**: Toggleable 7:30 AM Hadith/Ayah notification.
+- **Backup & Restore**: Copy & restore JSON backups covering Salah logs, Qaza, Ramadan, Khatam, custom Adhan times & settings.
 
 ### 🔄 Data-Preserving GitHub Releases Auto-Updates
 - Checks `GitHub Releases` automatically (every 6 hours) and manually via **Settings → Check for Updates**.

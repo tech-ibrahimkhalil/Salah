@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     rounds: 0,
     total: 0,
   },
+  dailyReflectionReminder: true,
 };
 
 interface SettingsContextValue {
@@ -73,6 +74,7 @@ interface SettingsContextValue {
   setLastRead: (lastRead: LastReadState) => void;
   toggleFavoriteDua: (duaId: string) => void;
   updateTasbih: (patch: Partial<TasbihState>) => void;
+  setDailyReflectionReminder: (enabled: boolean) => void;
   rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
 }
 
@@ -124,7 +126,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [settings, hydrated]);
 
   // Schedule native Adhan notifications when prayer-relevant settings change
-  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}`;
+  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}|${settings.dailyReflectionReminder}`;
 
   const rescheduleAdhanNotifications = useCallback(async () => {
     const result = await scheduleWeeklyAdhanNotifications(settingsRef.current);
@@ -279,6 +281,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const setDailyReflectionReminder = useCallback((dailyReflectionReminder: boolean) => {
+    setSettings((prev) => ({ ...prev, dailyReflectionReminder }));
+  }, []);
+
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
@@ -302,6 +308,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setLastRead,
       toggleFavoriteDua,
       updateTasbih,
+      setDailyReflectionReminder,
       rescheduleAdhanNotifications,
     }),
     [
@@ -326,6 +333,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setLastRead,
       toggleFavoriteDua,
       updateTasbih,
+      setDailyReflectionReminder,
       rescheduleAdhanNotifications,
     ]
   );

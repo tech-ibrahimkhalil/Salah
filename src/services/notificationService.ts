@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { getMuezzin } from '@/src/data/audioCatalog';
+import { DAILY_REFLECTIONS } from '@/src/data/duas';
 import { getAdjustedPrayerTimesForDate, PRAYER_META } from '@/src/services/prayerService';
 import type { AppSettings, FardPrayerName, MuezzinId } from '@/src/types';
 
@@ -10,6 +11,7 @@ export const ADHAN_CHANNEL_MADINAH = 'adhan-madinah';
 export const ADHAN_CHANNEL_ALAQSA = 'adhan-alaqsa';
 export const ADHAN_CHANNEL_ALAFASY = 'adhan-alafasy';
 export const VIBRATE_CHANNEL = 'prayer-vibrate';
+export const DAILY_REFLECTION_CHANNEL = 'daily-reflection';
 
 function getAdhanChannelId(muezzinId: MuezzinId): string {
   switch (muezzinId) {
@@ -97,6 +99,13 @@ export async function ensureNotificationChannels(): Promise<void> {
       vibrationPattern: [0, 250, 150, 250],
       lightColor: '#064E3B',
       enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(DAILY_REFLECTION_CHANNEL, {
+      name: 'Daily Morning Reflection',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      lightColor: '#E5C158',
+      enableVibrate: false,
     });
   } catch (err) {
     console.warn('Could not configure notification channels:', err);
@@ -190,6 +199,32 @@ export async function scheduleWeeklyAdhanNotifications(
           },
         });
         scheduled++;
+      }
+    }
+
+    // Optional daily morning Hadith / Ayah reflection notification (07:30 AM local time)
+    if (settings.dailyReflectionReminder && DAILY_REFLECTIONS.length > 0) {
+      for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+        const morning = new Date(now);
+        morning.setDate(now.getDate() + dayOffset);
+        morning.setHours(7, 30, 0, 0);
+        if (morning.getTime() <= now.getTime() + 5000) continue;
+
+        const ref = DAILY_REFLECTIONS[dayOffset % DAILY_REFLECTIONS.length];
+        await Notifications.scheduleNotificationAsync({
+          identifier: `salah-reflection-${dayOffset}`,
+          content: {
+            title: 'Salah • Daily Reflection',
+            body: `${ref.translation} — ${ref.reference}`,
+            color: '#064E3B',
+            data: { type: 'daily_reflection' },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: morning,
+            channelId: Platform.OS === 'android' ? DAILY_REFLECTION_CHANNEL : undefined,
+          },
+        });
       }
     }
 

@@ -92,6 +92,7 @@ export interface AppSettings {
   lastRead: LastReadState | null;
   favoriteDuas: string[];
   tasbih: TasbihState;
+  dailyReflectionReminder: boolean;
 }
 
 export interface SurahMeta {

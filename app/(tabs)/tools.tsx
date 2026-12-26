@@ -1,10 +1,12 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Location from 'expo-location';
 import { useLocalSearchParams } from 'expo-router';
 import { Magnetometer } from 'expo-sensors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -50,6 +52,7 @@ function QiblaPanel() {
 
   const [sensorAvailable, setSensorAvailable] = useState(false);
   const [heading, setHeading] = useState(0);
+  const smoothedHeadingRef = useRef<number | null>(null);
   const wasAlignedRef = useRef(false);
 
   useEffect(() => {
@@ -58,24 +61,73 @@ function QiblaPanel() {
       return;
     }
 
-    let sub: { remove: () => void } | null = null;
-    Magnetometer.isAvailableAsync()
-      .then((available) => {
+    let cancelled = false;
+    let headingSub: Location.LocationSubscription | null = null;
+    let magSub: { remove: () => void } | null = null;
+
+    const applyHeading = (rawDeg: number) => {
+      if (!Number.isFinite(rawDeg)) return;
+      const normalized = ((rawDeg % 360) + 360) % 360;
+      const prev = smoothedHeadingRef.current;
+      if (prev === null) {
+        smoothedHeadingRef.current = normalized;
+        setHeading(normalized);
+        return;
+      }
+      // Circular low-pass smoothing using shortest angular delta in [-180, 180]
+      const diff = (((normalized - prev) % 360) + 540) % 360 - 180;
+      const next = ((prev + diff * 0.28) % 360 + 360) % 360;
+      smoothedHeadingRef.current = next;
+      setHeading(next);
+    };
+
+    const startCompass = async () => {
+      // Primary: OS tilt-compensated sensor-fusion heading (true north when permitted, else magnetic north)
+      try {
+        headingSub = await Location.watchHeadingAsync((h) => {
+          if (cancelled) return;
+          const raw = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
+          if (Number.isFinite(raw) && raw >= 0) {
+            setSensorAvailable(true);
+            applyHeading(raw);
+          }
+        });
+        if (cancelled) {
+          headingSub.remove();
+          headingSub = null;
+          return;
+        }
+        setSensorAvailable(true);
+        return;
+      } catch {
+        // Fallback to raw Magnetometer below
+      }
+
+      // Fallback: Raw magnetometer with correct clockwise flat-portrait North heading
+      // (+Y = top of phone, +X = right edge => heading CW from North = atan2(-x, y))
+      try {
+        const available = await Magnetometer.isAvailableAsync();
+        if (cancelled) return;
         setSensorAvailable(available);
         if (!available) return;
         Magnetometer.setUpdateInterval(100);
-        sub = Magnetometer.addListener((data) => {
-          let angle = Math.atan2(data.y, data.x) * (180 / Math.PI);
-          angle = angle >= 0 ? angle : angle + 360;
-          // Standard conversion to compass heading (0 = North, 90 = East)
-          const compassHeading = (360 - angle + 90) % 360;
-          setHeading(compassHeading);
+        magSub = Magnetometer.addListener((data) => {
+          if (cancelled) return;
+          const compassHeading =
+            ((Math.atan2(-data.x, data.y) * 180) / Math.PI + 360) % 360;
+          applyHeading(compassHeading);
         });
-      })
-      .catch(() => setSensorAvailable(false));
+      } catch {
+        if (!cancelled) setSensorAvailable(false);
+      }
+    };
+
+    startCompass();
 
     return () => {
-      sub?.remove();
+      cancelled = true;
+      headingSub?.remove();
+      magSub?.remove();
     };
   }, []);
 
@@ -372,8 +424,8 @@ function QiblaPanel() {
                   opacity={0.75}
                 />
 
-                {/* Isometric 3D Kaaba Cube at Needle Tip */}
-                <G transform={`translate(${cx}, ${cy - faceR + 13})`}>
+                {/* Isometric 3D Kaaba Cube at Needle Tip (counter-rotated to always stay upright) */}
+                <G transform={`translate(${cx}, ${cy - faceR + 13}) rotate(${heading - qiblaBearing})`}>
                   {/* Drop shadow behind Kaaba */}
                   <Ellipse cx={1} cy={8} rx={10} ry={4.5} fill="rgba(0,0,0,0.48)" />
                   {/* Top roof diamond */}
@@ -423,6 +475,27 @@ function QiblaPanel() {
             </Text>
           </View>
         </View>
+
+        {/* Nearby Masjid Finder */}
+        <Pressable
+          onPress={() => {
+            const { latitude, longitude } = settings.location;
+            const url =
+              Platform.OS === 'ios'
+                ? `https://maps.apple.com/?q=Masjid&ll=${latitude},${longitude}`
+                : `https://www.google.com/maps/search/masjid/@${latitude},${longitude},15z`;
+            Linking.openURL(url).catch(() => {});
+          }}
+          accessibilityRole="link"
+          accessibilityLabel="Find nearby Masjids on map"
+          style={({ pressed }) => [
+            styles.masjidFinderBtn,
+            pressed && { opacity: 0.85 },
+          ]}>
+          <Ionicons name="location-outline" size={15} color="#043528" />
+          <Text style={styles.masjidFinderText}>Find Nearby Masjids</Text>
+          <Ionicons name="open-outline" size={13} color="#043528" />
+        </Pressable>
       </LinearGradient>
 
       {/* Info / Simulator Card */}
@@ -1036,6 +1109,23 @@ const styles = StyleSheet.create({
     color: '#FAF6EE',
     marginTop: 2,
     fontVariant: ['tabular-nums'],
+  },
+  masjidFinderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: Radii.pill,
+    backgroundColor: '#E5C158',
+    width: '100%',
+  },
+  masjidFinderText: {
+    fontFamily: Fonts.bold,
+    fontSize: 12,
+    color: '#043528',
   },
   infoCard: {
     borderRadius: Radii.xl,

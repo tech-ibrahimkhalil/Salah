@@ -356,6 +356,69 @@ export default function SalahHomeScreen() {
           </Pressable>
         </View>
 
+        {/* Islamic Essentials Row (4x2 symmetry with zero tab clutter) */}
+        <View style={styles.quickStrip}>
+          <Pressable
+            onPress={() => router.push('/ramadan')}
+            style={[
+              styles.quickCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
+              <Ionicons name="moon" size={18} color={colors.gold} />
+            </View>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>Ramadan</Text>
+            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
+              Sahri/Iftar
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/names-of-allah')}
+            style={[
+              styles.quickCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="sparkles" size={18} color={colors.primary} />
+            </View>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>99 Names</Text>
+            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
+              Asma Husna
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/zakat')}
+            style={[
+              styles.quickCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
+              <Ionicons name="calculator" size={18} color={colors.gold} />
+            </View>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>Zakat</Text>
+            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
+              Calculator
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/khatam')}
+            style={[
+              styles.quickCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="ribbon" size={18} color={colors.primary} />
+            </View>
+            <Text style={[styles.quickLabel, { color: colors.text }]}>Khatam</Text>
+            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
+              30-Day Plan
+            </Text>
+          </Pressable>
+        </View>
+
         {/* Daily 5 Prayers Schedule */}
         <View style={styles.sectionHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

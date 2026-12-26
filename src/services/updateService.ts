@@ -398,17 +398,20 @@ export async function downloadAndInstallUpdate(
   return { launched: 'browser' };
 }
 
+const BACKUP_KEYS = [
+  '@noor_salah_settings_v1',
+  '@noor_salah_logs_v1',
+  '@noor_salah_theme_mode',
+  '@noor_salah_ramadan_v1',
+  '@noor_salah_khatam_v1',
+];
+
 /**
- * Exports all persistent user data (settings, custom Adhan times, Salah/Qaza logs, theme)
- * as a clean JSON backup string so users never lose data even when switching devices.
+ * Exports all persistent user data (settings, custom Adhan times, Salah/Qaza logs,
+ * Ramadan tracker, Khatam progress, theme) as a clean JSON backup string.
  */
 export async function exportUserDataBackup(): Promise<string> {
-  const keys = [
-    '@noor_salah_settings_v1',
-    '@noor_salah_logs_v1',
-    '@noor_salah_theme_mode',
-  ];
-  const entries = await AsyncStorage.multiGet(keys);
+  const entries = await AsyncStorage.multiGet(BACKUP_KEYS);
   const payload: Record<string, unknown> = {
     app: 'Salah',
     version: APP_VERSION,
@@ -421,6 +424,44 @@ export async function exportUserDataBackup(): Promise<string> {
     }
   }
   return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Validates and restores a JSON backup created by exportUserDataBackup().
+ * Only whitelisted @noor_salah_* keys are ever written.
+ */
+export async function importUserDataBackup(
+  rawJson: string
+): Promise<{ restoredKeys: number }> {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new Error('Backup JSON is empty.');
+  }
+  let parsed: { app?: string; data?: Record<string, unknown> };
+  try {
+    parsed = JSON.parse(trimmed) as { app?: string; data?: Record<string, unknown> };
+  } catch {
+    throw new Error('Invalid JSON format. Please paste a valid Salah backup.');
+  }
+  if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+    throw new Error('Backup file is missing the "data" section.');
+  }
+  if (parsed.app && parsed.app !== 'Salah') {
+    throw new Error('This backup does not belong to the Salah app.');
+  }
+
+  const pairs: [string, string][] = [];
+  for (const key of BACKUP_KEYS) {
+    const val = parsed.data[key];
+    if (typeof val === 'string' && val.length > 0) {
+      pairs.push([key, val]);
+    }
+  }
+  if (pairs.length === 0) {
+    throw new Error('No restorable Salah data found in this backup.');
+  }
+  await AsyncStorage.multiSet(pairs);
+  return { restoredKeys: pairs.length };
 }
 
 export function formatBytesMb(bytes: number): string {

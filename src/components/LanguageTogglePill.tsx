@@ -73,7 +73,7 @@ const styles = StyleSheet.create({
     borderRadius: Radii.pill,
   },
   btnCompact: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 4,
     borderRadius: Radii.pill,
   },

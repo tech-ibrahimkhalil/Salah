@@ -18,6 +18,7 @@ import { IslamicPattern, StarMedallion } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { MiniAudioPlayer } from '@/src/components/MiniAudioPlayer';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
+import { ShareCardModal, type ShareCardPayload } from '@/src/components/ShareCardModal';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -42,7 +43,6 @@ export default function SurahReaderScreen() {
     settings,
     setDefaultReciter,
     setArabicFontSize,
-    setShowTranslation,
     toggleBookmark,
     isBookmarked,
     setLastRead,
@@ -54,6 +54,7 @@ export default function SurahReaderScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedAyah, setCopiedAyah] = useState<number | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [showReciters, setShowReciters] = useState(false);
   const [audioOfflineStatus, setAudioOfflineStatus] = useState<OfflineAudioStatus>('online');
   const [downloadingAudio, setDownloadingAudio] = useState(false);
@@ -190,73 +191,79 @@ export default function SurahReaderScreen() {
               playSurah(surahNumber, settings.defaultReciter);
             }
           }}
-          style={[styles.toolPlayBtn, { backgroundColor: colors.primary }]}>
+          accessibilityRole="button"
+          accessibilityLabel={isThisSurahPlaying ? 'Pause Surah' : 'Play Surah'}
+          style={[
+            styles.toolPillBtn,
+            { backgroundColor: colors.primary, borderColor: colors.primary },
+          ]}>
           <Ionicons
             name={isThisSurahPlaying ? 'pause' : 'play'}
-            size={14}
+            size={13}
             color={colors.goldBright}
           />
           <Text style={styles.toolPlayText}>
-            {isThisSurahPlaying ? 'Pause Surah' : 'Play Surah'}
+            {isThisSurahPlaying ? 'Pause' : 'Play'}
           </Text>
         </Pressable>
 
         <Pressable
           onPress={() => setShowReciters((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel="Select Qari reciter"
           style={[
-            styles.toolChip,
-            { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder },
+            styles.toolPillBtn,
+            {
+              backgroundColor: colors.goldSoft,
+              borderColor: showReciters ? colors.gold : colors.goldBorder,
+            },
           ]}>
-          <Ionicons name="mic-outline" size={14} color={colors.gold} />
-          <Text style={[styles.toolChipText, { color: colors.text }]} numberOfLines={1}>
-            Qari
-          </Text>
+          <Ionicons name="mic-outline" size={13} color={colors.gold} />
+          <Text style={[styles.toolPillText, { color: colors.text }]}>Qari</Text>
         </Pressable>
 
         {audioOfflineStatus !== 'online' ? (
           <View
+            accessibilityLabel={
+              audioOfflineStatus === 'inbuilt' ? 'Available offline' : 'Saved offline'
+            }
             style={[
-              styles.toolChip,
+              styles.toolPillBtn,
               { backgroundColor: colors.primarySoft, borderColor: colors.primary },
             ]}>
             <Ionicons name="checkmark-circle" size={13} color={colors.primary} />
-            <Text style={[styles.toolChipText, { color: colors.primary }]}>
+            <Text style={[styles.toolPillText, { color: colors.primary }]}>
               {audioOfflineStatus === 'inbuilt' ? 'Offline' : 'Saved'}
             </Text>
           </View>
-        ) : Platform.OS !== 'web' ? (
+        ) : (
           <Pressable
             onPress={handleSaveAudio}
-            disabled={downloadingAudio}
+            disabled={downloadingAudio || Platform.OS === 'web'}
+            accessibilityRole="button"
+            accessibilityLabel={
+              Platform.OS === 'web'
+                ? 'Online audio stream'
+                : 'Online — tap to download Surah offline'
+            }
             style={[
-              styles.toolChip,
-              { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              styles.toolPillBtn,
+              { backgroundColor: colors.surfaceElevated, borderColor: colors.goldBorder },
             ]}>
             {downloadingAudio ? (
               <ActivityIndicator size="small" color={colors.gold} />
             ) : (
-              <Ionicons name="download-outline" size={14} color={colors.gold} />
+              <Ionicons
+                name={Platform.OS === 'web' ? 'cloud-outline' : 'cloud-download-outline'}
+                size={13}
+                color={colors.gold}
+              />
             )}
+            <Text style={[styles.toolPillText, { color: colors.textSecondary }]}>
+              Online
+            </Text>
           </Pressable>
-        ) : null}
-
-        <Pressable
-          onPress={() => setShowTranslation(!settings.showTranslation)}
-          style={[
-            styles.toolChip,
-            {
-              backgroundColor: settings.showTranslation
-                ? colors.primarySoft
-                : colors.surfaceElevated,
-              borderColor: settings.showTranslation ? colors.primary : colors.border,
-            },
-          ]}>
-          <Ionicons
-            name="language-outline"
-            size={14}
-            color={settings.showTranslation ? colors.primary : colors.textMuted}
-          />
-        </Pressable>
+        )}
 
         <View style={{ marginLeft: 'auto' }}>
           <LanguageTogglePill compact />
@@ -455,6 +462,27 @@ export default function SurahReaderScreen() {
                         }
                       />
                     </Pressable>
+
+                    <Pressable
+                      onPress={() =>
+                        setSharePayload({
+                          title: surah.englishName,
+                          arabic: item.arabic,
+                          translationEn: item.translation,
+                          translationBn: item.translationBn,
+                          reference: `Surah ${surah.englishName} (${surahNumber}:${item.numberInSurah})`,
+                        })
+                      }
+                      style={[
+                        styles.ayahActionBtn,
+                        { backgroundColor: colors.surfaceElevated },
+                      ]}>
+                      <Ionicons
+                        name="share-social-outline"
+                        size={14}
+                        color={colors.gold}
+                      />
+                    </Pressable>
                   </View>
                 </View>
 
@@ -502,6 +530,11 @@ export default function SurahReaderScreen() {
       )}
 
       <MiniAudioPlayer />
+      <ShareCardModal
+        visible={Boolean(sharePayload)}
+        payload={sharePayload}
+        onClose={() => setSharePayload(null)}
+      />
     </ScreenContainer>
   );
 }
@@ -552,34 +585,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: Spacing.md,
     paddingVertical: 8,
-    gap: 8,
+    gap: 6,
     borderBottomWidth: 1,
   },
-  toolPlayBtn: {
+  toolPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radii.pill,
-  },
-  toolPlayText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 12,
-    color: '#FAF6EE',
-  },
-  toolChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
     borderRadius: Radii.pill,
     borderWidth: 1,
   },
-  toolChipText: {
+  toolPlayText: {
     fontFamily: Fonts.semiBold,
-    fontSize: 12,
+    fontSize: 11,
+    color: '#FAF6EE',
+  },
+  toolPillText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
   },
   reciterDrawer: {
     paddingHorizontal: Spacing.md,

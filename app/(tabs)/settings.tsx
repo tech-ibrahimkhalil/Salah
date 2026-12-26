@@ -4,12 +4,14 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -27,7 +29,7 @@ import { MUEZZINS, RECITERS } from '@/src/data/audioCatalog';
 import { scheduleTestAdhanNotification } from '@/src/services/notificationService';
 import { CALCULATION_METHODS, FARD_PRAYERS, PRAYER_META } from '@/src/services/prayerService';
 import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranService';
-import { exportUserDataBackup } from '@/src/services/updateService';
+import { exportUserDataBackup, importUserDataBackup } from '@/src/services/updateService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { FardPrayerName, PrayerAlertMode, ThemeMode, TranslationLanguage } from '@/src/types';
 
@@ -44,6 +46,7 @@ export default function SettingsScreen() {
     setArabicFontSize,
     setShowTranslation,
     setTranslationLanguage,
+    setDailyReflectionReminder,
     rescheduleAdhanNotifications,
   } = useSettings();
   const { previewMuezzinId, adhanPlaying, togglePreviewMuezzin, stopAdhan } = useAudio();
@@ -52,8 +55,28 @@ export default function SettingsScreen() {
 
   const [locationOpen, setLocationOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreText, setRestoreText] = useState('');
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [cachedSurahs, setCachedSurahs] = useState(0);
+
+  const handlePasteRestore = async () => {
+    try {
+      const txt = await Clipboard.getStringAsync();
+      if (txt) setRestoreText(txt);
+    } catch {}
+  };
+
+  const handleRestoreBackup = async () => {
+    try {
+      const res = await importUserDataBackup(restoreText);
+      setRestoreMsg(`Restored ${res.restoredKeys} data section(s). Restart app to apply everywhere.`);
+      flashStatus(`Backup restored (${res.restoredKeys} sections).`);
+    } catch (err) {
+      setRestoreMsg(err instanceof Error ? err.message : 'Restore failed.');
+    }
+  };
 
   const handleCopyBackup = async () => {
     try {
@@ -272,6 +295,30 @@ export default function SettingsScreen() {
               </View>
             );
           })}
+
+          <View
+            style={[
+              styles.alertRow,
+              {
+                borderTopWidth: 1,
+                borderTopColor: colors.borderSubtle,
+              },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                Daily Morning Reflection
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                Authentic Hadith or Ayah reminder at 7:30 AM
+              </Text>
+            </View>
+            <Switch
+              value={settings.dailyReflectionReminder}
+              onValueChange={setDailyReflectionReminder}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
 
           <View style={styles.notifActions}>
             <Pressable
@@ -762,9 +809,28 @@ export default function SettingsScreen() {
                   borderWidth: 1,
                 },
               ]}>
-              <Ionicons name="shield-checkmark-outline" size={15} color={colors.gold} />
+              <Ionicons name="copy-outline" size={15} color={colors.gold} />
               <Text style={[styles.actionBtnText, { color: colors.text }]}>
-                Copy Backup
+                Backup
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setRestoreMsg(null);
+                setRestoreOpen(true);
+              }}
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                },
+              ]}>
+              <Ionicons name="cloud-upload-outline" size={15} color={colors.primary} />
+              <Text style={[styles.actionBtnText, { color: colors.text }]}>
+                Restore
               </Text>
             </Pressable>
           </View>
@@ -794,6 +860,73 @@ export default function SettingsScreen() {
         visible={adjustOpen}
         onClose={() => setAdjustOpen(false)}
       />
+
+      {/* Restore Backup Modal */}
+      <Modal
+        visible={restoreOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRestoreOpen(false)}>
+        <View style={styles.restoreBackdrop}>
+          <View
+            style={[
+              styles.restoreSheet,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={styles.restoreHeader}>
+              <Text style={[styles.rowTitle, { color: colors.text, fontSize: 16 }]}>
+                Restore Backup Data
+              </Text>
+              <Pressable onPress={() => setRestoreOpen(false)}>
+                <Ionicons name="close" size={20} color={colors.text} />
+              </Pressable>
+            </View>
+            <Text style={[styles.rowSub, { color: colors.textMuted, lineHeight: 17 }]}>
+              Paste your previously copied Salah backup JSON to restore Salah logs, Qaza
+              records, Ramadan tracker, Khatam progress & settings.
+            </Text>
+            <TextInput
+              value={restoreText}
+              onChangeText={setRestoreText}
+              multiline
+              placeholder='{"app":"Salah","data":{...}}'
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.restoreInput,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+            {restoreMsg ? (
+              <Text style={[styles.restoreMsg, { color: colors.gold }]}>{restoreMsg}</Text>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={handlePasteRestore}
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                  },
+                ]}>
+                <Ionicons name="clipboard-outline" size={14} color={colors.gold} />
+                <Text style={[styles.actionBtnText, { color: colors.text }]}>Paste</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleRestoreBackup}
+                style={[styles.actionBtn, { backgroundColor: colors.primary }]}>
+                <Ionicons name="checkmark-circle-outline" size={14} color="#F2D67B" />
+                <Text style={styles.actionBtnText}>Restore Now</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScreenContainer>
   );
 }
@@ -998,5 +1131,37 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
     marginTop: 8,
+  },
+  restoreBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center',
+    padding: Spacing.lg,
+  },
+  restoreSheet: {
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    padding: Spacing.md,
+    gap: 10,
+  },
+  restoreHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  restoreInput: {
+    borderWidth: 1,
+    borderRadius: Radii.md,
+    padding: 10,
+    minHeight: 110,
+    maxHeight: 180,
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    textAlignVertical: 'top',
+  },
+  restoreMsg: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });
