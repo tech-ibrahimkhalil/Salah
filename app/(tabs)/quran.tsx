@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -23,19 +23,26 @@ import { RECITERS } from '@/src/data/audioCatalog';
 import { SURAHS } from '@/src/data/surahs';
 import { useAppStrings } from '@/src/i18n/translations';
 import { isSurahAudioOffline } from '@/src/services/offlineMediaService';
-import { searchQuranAyahs, type QuranSearchResult } from '@/src/services/quranService';
+import {
+  normalizeArabicForSearch,
+  searchQuranAyahsWithTotal,
+  type QuranSearchResult,
+} from '@/src/services/quranService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { SurahMeta } from '@/src/types';
 
 type FilterMode = 'all' | 'Meccan' | 'Medinan' | 'bookmarked';
 type QuranViewMode = 'surahs' | 'hafezi' | 'madinah';
-type SearchScope = 'surahs' | 'ayahs';
+type QuranListItem =
+  | { type: 'header'; key: string; label: string }
+  | { type: 'surah'; data: SurahMeta }
+  | { type: 'ayah'; data: QuranSearchResult };
 
-const SEARCH_EXAMPLES = ['mercy', 'patience', 'জান্নাত', 'সবর', 'الصلاة'];
+const SEARCH_EXAMPLES = ['2:255', 'Yaseen', 'mercy', 'জান্নাত', 'الصلاة'];
 
 export default function QuranDirectoryScreen() {
   const { colors } = useAppTheme();
-  const { t } = useAppStrings();
+  const { t, isBn } = useAppStrings();
   const { settings, setDefaultReciter } = useSettings();
   const { quranTrack, isPlaying, playSurah, togglePlayPause } = useAudio();
 
@@ -43,13 +50,15 @@ export default function QuranDirectoryScreen() {
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [offlineTick, setOfflineTick] = useState(0);
   const [query, setQuery] = useState('');
-  const [searchScope, setSearchScope] = useState<SearchScope>('surahs');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [showAllAyahs, setShowAllAyahs] = useState(false);
   const [filter, setFilter] = useState<FilterMode>('all');
 
-  const ayahResults = useMemo(() => {
-    if (searchScope !== 'ayahs' || query.trim().length < 2) return [];
-    return searchQuranAyahs(query, 60);
-  }, [searchScope, query]);
+  const trimmedQuery = query.trim();
+
+  useEffect(() => {
+    setShowAllAyahs(false);
+  }, [trimmedQuery]);
 
   const bookmarkedSurahSet = useMemo(
     () => new Set(settings.bookmarks.map((b) => b.surahNumber)),
@@ -57,20 +66,60 @@ export default function QuranDirectoryScreen() {
   );
 
   const filteredSurahs = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
+    const normAr = normalizeArabicForSearch(trimmedQuery);
+    const hasArabic = /[\u0600-\u06FF]/.test(trimmedQuery);
     return SURAHS.filter((s) => {
       if (filter === 'Meccan' && s.revelationType !== 'Meccan') return false;
       if (filter === 'Medinan' && s.revelationType !== 'Medinan') return false;
       if (filter === 'bookmarked' && !bookmarkedSurahSet.has(s.number)) return false;
       if (!q) return true;
+      if (hasArabic) {
+        return normalizeArabicForSearch(s.name).includes(normAr);
+      }
       return (
+        String(s.number) === q ||
         String(s.number).includes(q) ||
         s.englishName.toLowerCase().includes(q) ||
-        s.englishNameTranslation.toLowerCase().includes(q) ||
-        s.name.includes(q)
+        s.englishNameTranslation.toLowerCase().includes(q)
       );
     });
-  }, [query, filter, bookmarkedSurahSet]);
+  }, [trimmedQuery, filter, bookmarkedSurahSet]);
+
+  const ayahSearch = useMemo(() => {
+    if (trimmedQuery.length < 2) return { results: [], totalCount: 0 };
+    return searchQuranAyahsWithTotal(trimmedQuery, showAllAyahs ? 6236 : 80);
+  }, [trimmedQuery, showAllAyahs]);
+  const ayahResults = ayahSearch.results;
+  const ayahTotalCount = ayahSearch.totalCount;
+
+  const listData = useMemo<QuranListItem[]>(() => {
+    if (!trimmedQuery) {
+      return filteredSurahs.map((s) => ({ type: 'surah', data: s }));
+    }
+    const items: QuranListItem[] = [];
+    if (filteredSurahs.length > 0) {
+      items.push({
+        type: 'header',
+        key: 'hdr-surahs',
+        label: isBn
+          ? `সূরা (${filteredSurahs.length})`
+          : `Surahs (${filteredSurahs.length})`,
+      });
+      filteredSurahs.forEach((s) => items.push({ type: 'surah', data: s }));
+    }
+    if (ayahTotalCount > 0) {
+      items.push({
+        type: 'header',
+        key: 'hdr-ayahs',
+        label: isBn
+          ? `আয়াত (${ayahTotalCount})`
+          : `Ayahs (${ayahTotalCount})`,
+      });
+      ayahResults.forEach((a) => items.push({ type: 'ayah', data: a }));
+    }
+    return items;
+  }, [trimmedQuery, filteredSurahs, ayahResults, ayahTotalCount, isBn]);
 
   const handleOpenSurah = (surah: SurahMeta) => {
     router.push({
@@ -184,12 +233,16 @@ export default function QuranDirectoryScreen() {
   return (
     <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       {viewMode === 'surahs' ? (
-        <FlatList<SurahMeta | QuranSearchResult>
-          data={searchScope === 'ayahs' ? ayahResults : filteredSurahs}
+        <FlatList<QuranListItem>
+          data={listData}
           keyExtractor={(item) =>
-            'globalNumber' in item ? `ayah-${item.globalNumber}` : `surah-${item.number}`
+            item.type === 'header'
+              ? item.key
+              : item.type === 'ayah'
+              ? `ayah-${item.data.globalNumber}`
+              : `surah-${item.data.number}`
           }
-          extraData={`${offlineTick}-${searchScope}`}
+          extraData={`${offlineTick}-${trimmedQuery}-${searchOpen}`}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
@@ -223,169 +276,192 @@ export default function QuranDirectoryScreen() {
                 <Ionicons name="chevron-forward" size={18} color={colors.gold} />
               </Pressable>
 
-              {/* Search Input */}
-              <View
-                style={[
-                  styles.searchWrap,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}>
-                <Ionicons name="search" size={18} color={colors.textMuted} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder={
-                    searchScope === 'ayahs'
-                      ? t.searchAyahPlaceholder
-                      : t.searchSurahPlaceholder
-                  }
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.searchInput, { color: colors.text }]}
-                />
-                {query.length > 0 ? (
-                  <Pressable onPress={() => setQuery('')}>
-                    <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {/* Compact Search Scope Switcher */}
-              <View style={styles.scopeRow}>
+              {/* Filter Pills with Search Icon right next to All (114) */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipsRow}>
                 {(
                   [
-                    { key: 'surahs', label: t.scopeSurahs, icon: 'list-outline' },
-                    { key: 'ayahs', label: t.scopeAyahs, icon: 'search-outline' },
-                  ] as {
-                    key: SearchScope;
-                    label: string;
-                    icon: React.ComponentProps<typeof Ionicons>['name'];
-                  }[]
-                ).map((s) => {
-                  const active = searchScope === s.key;
+                    { key: 'all', label: t.all114 },
+                    { key: 'Meccan', label: t.meccan },
+                    { key: 'Medinan', label: t.medinan },
+                    { key: 'bookmarked', label: `${t.bookmarked} (${bookmarkedSurahSet.size})` },
+                  ] as { key: FilterMode; label: string }[]
+                ).map((chip) => {
+                  const active = filter === chip.key;
                   return (
-                    <Pressable
-                      key={s.key}
-                      onPress={() => setSearchScope(s.key)}
-                      style={[
-                        styles.scopePill,
-                        {
-                          backgroundColor: active ? colors.goldSoft : colors.surface,
-                          borderColor: active ? colors.gold : colors.border,
-                        },
-                      ]}>
-                      <Ionicons
-                        name={s.icon}
-                        size={13}
-                        color={active ? colors.gold : colors.textMuted}
-                      />
-                      <Text
+                    <React.Fragment key={chip.key}>
+                      <Pressable
+                        onPress={() => setFilter(chip.key)}
                         style={[
-                          styles.scopePillText,
-                          { color: active ? colors.text : colors.textSecondary },
+                          styles.chip,
+                          {
+                            backgroundColor: active ? colors.primary : colors.surface,
+                            borderColor: active ? colors.primary : colors.border,
+                          },
                         ]}>
-                        {s.label}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? '#FAF6EE' : colors.textSecondary },
+                          ]}>
+                          {chip.label}
+                        </Text>
+                      </Pressable>
+
+                      {chip.key === 'all' ? (
+                        <Pressable
+                          onPress={() =>
+                            setSearchOpen((prev) => {
+                              if (prev) setQuery('');
+                              return !prev;
+                            })
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel="Toggle unified Quran search"
+                          style={[
+                            styles.searchIconChip,
+                            {
+                              backgroundColor:
+                                searchOpen || trimmedQuery.length > 0
+                                  ? colors.primary
+                                  : colors.surface,
+                              borderColor:
+                                searchOpen || trimmedQuery.length > 0
+                                  ? colors.primary
+                                  : colors.border,
+                            },
+                          ]}>
+                          <Ionicons
+                            name={searchOpen ? 'close' : 'search'}
+                            size={15}
+                            color={
+                              searchOpen || trimmedQuery.length > 0
+                                ? '#F2D67B'
+                                : colors.textSecondary
+                            }
+                          />
+                        </Pressable>
+                      ) : null}
+                    </React.Fragment>
                   );
                 })}
-              </View>
+              </ScrollView>
 
-              {searchScope === 'surahs' ? (
-                <>
-                  {/* Filter Pills */}
+              {/* Expandable Unified Offline Search Bar */}
+              {searchOpen || trimmedQuery.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <View
+                    style={[
+                      styles.searchWrap,
+                      { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+                    ]}>
+                    <Ionicons name="search" size={18} color={colors.gold} />
+                    <TextInput
+                      value={query}
+                      onChangeText={setQuery}
+                      autoFocus={searchOpen}
+                      placeholder={
+                        isBn
+                          ? 'সূরা, নম্বর, ২:২৫৫, আয়াত বা অর্থ খুঁজুন...'
+                          : 'Search Surah, number, 2:255, word, or meaning...'
+                      }
+                      placeholderTextColor={colors.textMuted}
+                      style={[styles.searchInput, { color: colors.text }]}
+                    />
+                    <Pressable
+                      onPress={() => {
+                        setQuery('');
+                        setSearchOpen(false);
+                      }}
+                      accessibilityLabel="Clear and close search">
+                      <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+
+                  {!trimmedQuery ? (
+                    <View style={styles.exampleChips}>
+                      {SEARCH_EXAMPLES.map((ex) => (
+                        <Pressable
+                          key={ex}
+                          onPress={() => setQuery(ex)}
+                          style={[
+                            styles.examplePill,
+                            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+                          ]}>
+                          <Text style={[styles.examplePillText, { color: colors.text }]}>
+                            {ex}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {/* Reciter Selector Bar (shown when not actively searching) */}
+              {!trimmedQuery ? (
+                <View style={styles.reciterSection}>
+                  <Text style={[styles.reciterHeader, { color: colors.textMuted }]}>
+                    {t.qariHeader}
+                  </Text>
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.chipsRow}>
-                    {(
-                      [
-                        { key: 'all', label: t.all114 },
-                        { key: 'Meccan', label: t.meccan },
-                        { key: 'Medinan', label: t.medinan },
-                        { key: 'bookmarked', label: `${t.bookmarked} (${bookmarkedSurahSet.size})` },
-                      ] as { key: FilterMode; label: string }[]
-                    ).map((chip) => {
-                      const active = filter === chip.key;
+                    {RECITERS.map((r) => {
+                      const selected = settings.defaultReciter === r.id;
                       return (
                         <Pressable
-                          key={chip.key}
-                          onPress={() => setFilter(chip.key)}
+                          key={r.id}
+                          onPress={() => setDefaultReciter(r.id)}
                           style={[
-                            styles.chip,
+                            styles.reciterPill,
                             {
-                              backgroundColor: active ? colors.primary : colors.surface,
-                              borderColor: active ? colors.primary : colors.border,
+                              backgroundColor: selected ? colors.goldSoft : colors.surface,
+                              borderColor: selected ? colors.gold : colors.border,
                             },
                           ]}>
+                          <Ionicons
+                            name="mic-outline"
+                            size={13}
+                            color={selected ? colors.gold : colors.textMuted}
+                          />
                           <Text
                             style={[
-                              styles.chipText,
-                              { color: active ? '#FAF6EE' : colors.textSecondary },
+                              styles.reciterPillText,
+                              { color: selected ? colors.text : colors.textSecondary },
                             ]}>
-                            {chip.label}
+                            {r.name}
                           </Text>
                         </Pressable>
                       );
                     })}
                   </ScrollView>
-
-                  {/* Reciter Selector Bar */}
-                  <View style={styles.reciterSection}>
-                    <Text style={[styles.reciterHeader, { color: colors.textMuted }]}>
-                      {t.qariHeader}
-                    </Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.chipsRow}>
-                      {RECITERS.map((r) => {
-                        const selected = settings.defaultReciter === r.id;
-                        return (
-                          <Pressable
-                            key={r.id}
-                            onPress={() => setDefaultReciter(r.id)}
-                            style={[
-                              styles.reciterPill,
-                              {
-                                backgroundColor: selected ? colors.goldSoft : colors.surface,
-                                borderColor: selected ? colors.gold : colors.border,
-                              },
-                            ]}>
-                            <Ionicons
-                              name="mic-outline"
-                              size={13}
-                              color={selected ? colors.gold : colors.textMuted}
-                            />
-                            <Text
-                              style={[
-                                styles.reciterPillText,
-                                { color: selected ? colors.text : colors.textSecondary },
-                              ]}>
-                              {r.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
-                </>
-              ) : query.trim().length >= 2 ? (
-                <Text style={[styles.resultCountText, { color: colors.textMuted }]}>
-                  {ayahResults.length}
-                  {ayahResults.length >= 60 ? '+' : ''} match(es) found offline
-                </Text>
+                </View>
               ) : null}
             </View>
           }
           renderItem={({ item }) => {
-            if ('globalNumber' in item) {
+            if (item.type === 'header') {
+              return (
+                <Text style={[styles.sectionHeaderLabel, { color: colors.gold }]}>
+                  {item.label}
+                </Text>
+              );
+            }
+
+            if (item.type === 'ayah') {
+              const ayah = item.data;
               return (
                 <Pressable
                   onPress={() =>
                     router.push({
                       pathname: '/surah/[id]',
                       params: {
-                        id: String(item.surahNumber),
-                        ayah: String(item.numberInSurah),
+                        id: String(ayah.surahNumber),
+                        ayah: String(ayah.numberInSurah),
                       },
                     })
                   }
@@ -397,38 +473,39 @@ export default function QuranDirectoryScreen() {
                   <View style={styles.ayahResultTop}>
                     <View style={[styles.ayahRefBadge, { backgroundColor: colors.primarySoft }]}>
                       <Text style={[styles.ayahRefText, { color: colors.primary }]}>
-                        {item.surahEnglishName} {item.surahNumber}:{item.numberInSurah}
+                        {ayah.surahEnglishName} {ayah.surahNumber}:{ayah.numberInSurah}
                       </Text>
                     </View>
                     <Text style={[styles.ayahResultMeta, { color: colors.textMuted }]}>
-                      Juz {item.juz} • P.{item.page}
+                      Juz {ayah.juz} • P.{ayah.page}
                     </Text>
                   </View>
                   <Text style={[styles.ayahResultAr, { color: colors.text }]} numberOfLines={2}>
-                    {item.arabic}
+                    {ayah.arabic}
                   </Text>
                   <Text style={[styles.ayahResultEn, { color: colors.textSecondary }]} numberOfLines={2}>
-                    {item.translation}
+                    {ayah.translation}
                   </Text>
-                  {item.translationBn ? (
+                  {ayah.translationBn ? (
                     <Text style={[styles.ayahResultBn, { color: colors.textMuted }]} numberOfLines={2}>
-                      {item.translationBn}
+                      {ayah.translationBn}
                     </Text>
                   ) : null}
                 </Pressable>
               );
             }
 
+            const surah = item.data;
             const isThisPlaying =
-              quranTrack?.surahNumber === item.number &&
+              quranTrack?.surahNumber === surah.number &&
               quranTrack.mode === 'surah' &&
               isPlaying;
-            const isMarked = bookmarkedSurahSet.has(item.number);
-            const audioOffline = isSurahAudioOffline(settings.defaultReciter, item.number);
+            const isMarked = bookmarkedSurahSet.has(surah.number);
+            const audioOffline = isSurahAudioOffline(settings.defaultReciter, surah.number);
 
             return (
               <Pressable
-                onPress={() => handleOpenSurah(item)}
+                onPress={() => handleOpenSurah(surah)}
                 style={({ pressed }) => [
                   styles.surahRow,
                   {
@@ -438,7 +515,7 @@ export default function QuranDirectoryScreen() {
                   pressed && { opacity: 0.85 },
                 ]}>
                 <StarMedallion
-                  label={item.number}
+                  label={surah.number}
                   size={42}
                   strokeColor={isThisPlaying ? colors.gold : colors.primary}
                   fillColor={isThisPlaying ? colors.goldSoft : colors.primarySoft}
@@ -448,7 +525,7 @@ export default function QuranDirectoryScreen() {
                 <View style={styles.surahCenter}>
                   <View style={styles.surahTitleLine}>
                     <Text style={[styles.surahEnglish, { color: colors.text }]}>
-                      {item.englishName}
+                      {surah.englishName}
                     </Text>
                     {isMarked ? (
                       <Ionicons name="bookmark" size={13} color={colors.gold} />
@@ -458,17 +535,17 @@ export default function QuranDirectoryScreen() {
                     ) : null}
                   </View>
                   <Text style={[styles.surahMeta, { color: colors.textMuted }]}>
-                    {item.englishNameTranslation} • {item.revelationType} •{' '}
-                    {item.numberOfAyahs} Ayahs
+                    {surah.englishNameTranslation} • {surah.revelationType} •{' '}
+                    {surah.numberOfAyahs} Ayahs
                   </Text>
                 </View>
 
                 <View style={styles.surahRight}>
                   <Text style={[styles.surahArabic, { color: colors.primary }]}>
-                    {item.name.replace('سُورَةُ ', '')}
+                    {surah.name.replace('سُورَةُ ', '')}
                   </Text>
                   <Pressable
-                    onPress={() => handleQuickPlay(item)}
+                    onPress={() => handleQuickPlay(surah)}
                     hitSlop={6}
                     style={[
                       styles.playIconBtn,
@@ -489,42 +566,36 @@ export default function QuranDirectoryScreen() {
             );
           }}
           ListEmptyComponent={
-            searchScope === 'ayahs' && query.trim().length < 2 ? (
-              <View style={styles.emptyBox}>
-                <Ionicons name="search-outline" size={38} color={colors.gold} />
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                  Full Quran Offline Search
+            <View style={styles.emptyBox}>
+              <Ionicons name="book-outline" size={38} color={colors.textMuted} />
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                {trimmedQuery ? t.noAyahsFound : t.noSurahsFound}
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                Try searching a Surah name, number (e.g. 2:255), word, or meaning.
+              </Text>
+            </View>
+          }
+          ListFooterComponent={
+            trimmedQuery && ayahTotalCount > ayahResults.length ? (
+              <Pressable
+                onPress={() => setShowAllAyahs(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Show all ${ayahTotalCount} matching ayahs`}
+                style={[
+                  styles.showAllBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primary,
+                  },
+                ]}>
+                <Text style={[styles.showAllBtnText, { color: colors.primary }]}>
+                  {isBn
+                    ? `সব ${ayahTotalCount}টি আয়াত দেখুন`
+                    : `Show all ${ayahTotalCount} ayahs`}
                 </Text>
-                <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                  {t.ayahSearchHint}
-                </Text>
-                <View style={styles.exampleChips}>
-                  {SEARCH_EXAMPLES.map((ex) => (
-                    <Pressable
-                      key={ex}
-                      onPress={() => setQuery(ex)}
-                      style={[
-                        styles.examplePill,
-                        { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-                      ]}>
-                      <Text style={[styles.examplePillText, { color: colors.text }]}>
-                        {ex}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : (
-              <View style={styles.emptyBox}>
-                <Ionicons name="book-outline" size={38} color={colors.textMuted} />
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                  {searchScope === 'ayahs' ? t.noAyahsFound : t.noSurahsFound}
-                </Text>
-                <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                  Try clearing your search query or trying a different keyword.
-                </Text>
-              </View>
-            )
+              </Pressable>
+            ) : undefined
           }
         />
       ) : (
@@ -556,6 +627,35 @@ const styles = StyleSheet.create({
   headerBlock: {
     gap: 12,
     marginBottom: 12,
+  },
+  searchIconChip: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionHeaderLabel: {
+    fontFamily: Fonts.bold,
+    fontSize: 11.5,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginTop: 6,
+    marginBottom: 6,
+  },
+  showAllBtn: {
+    marginTop: 6,
+    marginBottom: 14,
+    paddingVertical: 11,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  showAllBtnText: {
+    fontFamily: Fonts.bold,
+    fontSize: 12.5,
   },
   topHeaderArea: {
     gap: 10,

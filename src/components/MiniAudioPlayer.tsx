@@ -26,6 +26,9 @@ export function MiniAudioPlayer() {
     stopQuran,
     nextVerse,
     prevVerse,
+    sleepTimerMode,
+    sleepTimerRemainingSec,
+    setSleepTimer,
   } = useAudio();
   const { colors } = useAppTheme();
 
@@ -67,10 +70,27 @@ export function MiniAudioPlayer() {
                 ? ` • Ayah ${quranTrack.ayahNumber}`
                 : ' • Full Surah'}
             </Text>
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {reciter.name}
-              {duration > 0 ? `  (${formatSecs(currentTime)} / ${formatSecs(duration)})` : ''}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={[styles.subtitle, { flexShrink: 1 }]} numberOfLines={1}>
+                {reciter.name}
+                {duration > 0 ? `  (${formatSecs(currentTime)} / ${formatSecs(duration)})` : ''}
+              </Text>
+              {sleepTimerMode !== 'off' ? (
+                <Pressable
+                  onPress={() => setSleepTimer('off')}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel sleep timer"
+                  style={styles.sleepBadge}>
+                  <Ionicons name="moon" size={10} color="#F2D67B" />
+                  <Text style={styles.sleepBadgeText}>
+                    {sleepTimerMode === 'end_of_surah'
+                      ? 'End'
+                      : formatSecs(sleepTimerRemainingSec ?? 0)}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </Pressable>
 
@@ -152,6 +172,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: 'rgba(250,246,238,0.78)',
     marginTop: 1,
+  },
+  sleepBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: Radii.pill,
+    backgroundColor: 'rgba(242,214,123,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(242,214,123,0.45)',
+  },
+  sleepBadgeText: {
+    fontFamily: Fonts.bold,
+    fontSize: 9,
+    color: '#F2D67B',
   },
   controls: {
     flexDirection: 'row',

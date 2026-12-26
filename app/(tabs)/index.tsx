@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -17,6 +18,7 @@ import { HijriCalendarModal } from '@/src/components/HijriCalendarModal';
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LocationPickerModal } from '@/src/components/LocationPickerModal';
 import { PrayerActionModal } from '@/src/components/PrayerActionModal';
+import { RamadanPanel } from '@/src/components/RamadanPanel';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAudio } from '@/src/context/AudioContext';
 import { useSalahLog } from '@/src/context/SalahLogContext';
@@ -24,7 +26,11 @@ import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { getMuezzin } from '@/src/data/audioCatalog';
 import { DAILY_REFLECTIONS } from '@/src/data/duas';
-import { formatGregorianDate, getHijriDate } from '@/src/services/hijriService';
+import {
+  formatBanglaDate,
+  formatGregorianDate,
+  getHijriDate,
+} from '@/src/services/hijriService';
 import {
   formatCountdown,
   formatPrayerTime,
@@ -68,21 +74,120 @@ function getAlertMeta(mode: PrayerAlertMode): {
   }
 }
 
+type HomeSectionId =
+  | 'hero'
+  | 'prayer_times'
+  | 'ramadan'
+  | 'quick_tools'
+  | 'salah_guide'
+  | 'reflection';
+
+const DEFAULT_HOME_SECTIONS: HomeSectionId[] = [
+  'hero',
+  'prayer_times',
+  'ramadan',
+  'quick_tools',
+  'salah_guide',
+  'reflection',
+];
+
+const HOLD_TO_ARRANGE_MS = 5000;
+const HOLD_BANNER_DELAY_MS = 350;
+const HOLD_MOVE_CANCEL_PX = 14;
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+function toBanglaDigits(n: number): string {
+  return String(n)
+    .split('')
+    .map((ch) => BN_DIGITS[Number(ch)] ?? ch)
+    .join('');
+}
+
+function getSectionLabel(id: HomeSectionId, isBn: boolean): string {
+  switch (id) {
+    case 'hero':
+      return isBn ? 'পরবর্তী নামাজ' : 'Next Prayer';
+    case 'prayer_times':
+      return isBn ? 'নামাজের সময়সূচী' : 'Prayer Times';
+    case 'ramadan':
+      return isBn ? 'রমজান' : 'Ramadan';
+    case 'quick_tools':
+      return isBn ? 'কুইক টুলস' : 'Quick Tools';
+    case 'salah_guide':
+      return isBn ? 'নামাজ গাইড' : 'Salah Guide';
+    case 'reflection':
+      return isBn ? 'আজকের আয়াত' : 'Verse of the Day';
+  }
+}
+
 export default function SalahHomeScreen() {
   const { colors } = useAppTheme();
   const { t } = useAppStrings();
-  const { settings, cyclePrayerAlert } = useSettings();
+  const {
+    settings,
+    cyclePrayerAlert,
+    setRamadanHomeMode,
+    setHomeQuickCardOrder,
+    setHomeSectionOrder,
+  } = useSettings();
   const { playAdhan, activeAdhan } = useAudio();
   const { getEntry, cyclePrayerLog, todaySummary } = useSalahLog();
 
   const [now, setNow] = useState(() => new Date());
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [homeArrangeMode, setHomeArrangeMode] = useState(false);
+  const [pickedSectionId, setPickedSectionId] = useState<HomeSectionId | null>(null);
+  const [pickedHomeCardId, setPickedHomeCardId] = useState<string | null>(null);
+  const [draggingSectionId, setDraggingSectionId] = useState<HomeSectionId | null>(null);
+  const [hoverSectionId, setHoverSectionId] = useState<HomeSectionId | null>(null);
+  const [sectionDragOffsetY, setSectionDragOffsetY] = useState(0);
+  const [draggingQuickCardId, setDraggingQuickCardId] = useState<string | null>(null);
+  const [hoverQuickCardId, setHoverQuickCardId] = useState<string | null>(null);
+  const [quickDragOffset, setQuickDragOffset] = useState({ x: 0, y: 0 });
+  const [holdProgress, setHoldProgress] = useState<{ elapsedMs: number; label: string } | null>(null);
   const [selectedPrayer, setSelectedPrayer] = useState<{
     key: FardPrayerName;
     calculatedTime: Date;
   } | null>(null);
   const triggeredPrayersRef = useRef<Set<string>>(new Set());
+
+  const homeArrangeModeRef = useRef(false);
+  const ctrlPressedRef = useRef(false);
+  const skipNextPressRef = useRef(false);
+  const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const holdInfoRef = useRef<{
+    kind: 'section' | 'quick';
+    id: string;
+    label: string;
+    startX: number;
+    startY: number;
+    startAt: number;
+    source: 'web' | 'native';
+  } | null>(null);
+  const sectionRectsRef = useRef<Record<string, { y: number; height: number }>>({});
+  const quickRectsRef = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  const visibleSectionIdsRef = useRef<HomeSectionId[]>(DEFAULT_HOME_SECTIONS);
+  const quickIdsRef = useRef<string[]>([]);
+  const sectionTouchIdRef = useRef<HomeSectionId | null>(null);
+  const quickTouchIdRef = useRef<string | null>(null);
+  const moveHomeSectionToIndexRef = useRef<(fromIdx: number, toIdx: number) => void>(() => {});
+  const moveHomeQuickCardToIndexRef = useRef<(fromIdx: number, toIdx: number) => void>(() => {});
+  const dragSectionRef = useRef<{
+    active: boolean;
+    id: HomeSectionId | null;
+    startY: number;
+    hoverId: HomeSectionId | null;
+  }>({ active: false, id: null, startY: 0, hoverId: null });
+  const dragQuickRef = useRef<{
+    active: boolean;
+    id: string | null;
+    startX: number;
+    startY: number;
+    hoverId: string | null;
+  }>({ active: false, id: null, startX: 0, startY: 0, hoverId: null });
+
+  homeArrangeModeRef.current = homeArrangeMode;
 
   // Live 1-second clock tick
   useEffect(() => {
@@ -107,9 +212,17 @@ export default function SalahHomeScreen() {
     [settings.location, now, settings.calculationMethod, settings.madhab, settings.prayerAdjustments]
   );
 
-  const hijri = useMemo(() => getHijriDate(now), [now.getFullYear(), now.getMonth(), now.getDate()]);
+  const hijriOffsetDays = settings.hijriOffsetDays ?? 0;
+  const hijri = useMemo(
+    () => getHijriDate(now, hijriOffsetDays),
+    [now.getFullYear(), now.getMonth(), now.getDate(), hijriOffsetDays]
+  );
   const gregorianLabel = useMemo(
     () => formatGregorianDate(now),
+    [now.getFullYear(), now.getMonth(), now.getDate()]
+  );
+  const banglaDateLabel = useMemo(
+    () => formatBanglaDate(now),
     [now.getFullYear(), now.getMonth(), now.getDate()]
   );
   const qiblaBearing = useMemo(() => getQiblaBearing(settings.location), [settings.location]);
@@ -157,12 +270,1303 @@ export default function SalahHomeScreen() {
   const fardEnabledCount = Object.values(settings.prayerAlerts).filter(
     (m) => m === 'adhan'
   ).length;
+  const ramadanHomeMode = settings.ramadanHomeMode ?? 'show';
+  const isRamadanNow = hijri.month === 9;
+  const showRamadanCard =
+    ramadanHomeMode === 'show' || (ramadanHomeMode === 'auto' && isRamadanNow);
+
+  const homeQuickCards = useMemo(() => {
+    const base = [
+      {
+        id: 'qibla',
+        label: t.qibla,
+        sub: `${Math.round(qiblaBearing)}°`,
+        icon: 'compass',
+        iconLib: 'ion' as const,
+        isGold: false,
+        onPress: () => router.push('/(tabs)/tools'),
+      },
+      {
+        id: 'tasbih',
+        label: t.tasbih,
+        sub: `${settings.tasbih.total} ${t.dhikrLabel}`,
+        icon: 'counter',
+        iconLib: 'mci' as const,
+        isGold: true,
+        onPress: () =>
+          router.push({ pathname: '/(tabs)/tools', params: { tab: 'tasbih' } }),
+      },
+      {
+        id: 'quran',
+        label: t.quran,
+        sub: t.surahsCountLabel,
+        icon: 'book',
+        iconLib: 'ion' as const,
+        isGold: false,
+        onPress: () => router.push('/(tabs)/quran'),
+      },
+      {
+        id: 'hijri',
+        label: t.hijri,
+        sub: `${hijri.day} ${hijri.monthName.split(' ')[0]}`,
+        icon: 'calendar',
+        iconLib: 'ion' as const,
+        isGold: true,
+        onPress: () => setCalendarModalOpen(true),
+      },
+      {
+        id: 'names99',
+        label: t.names99,
+        sub: t.asmaHusna,
+        icon: 'sparkles',
+        iconLib: 'ion' as const,
+        isGold: false,
+        onPress: () => router.push('/names-of-allah'),
+      },
+      {
+        id: 'zakat',
+        label: t.zakat,
+        sub: t.calculator,
+        icon: 'calculator',
+        iconLib: 'ion' as const,
+        isGold: true,
+        onPress: () => router.push('/zakat'),
+      },
+    ];
+    const saved = settings.homeQuickCardOrder ?? [];
+    if (saved.length === 0) return base;
+    const byId = new Map(base.map((c) => [c.id, c]));
+    const ordered: typeof base = [];
+    for (const id of saved) {
+      const c = byId.get(id);
+      if (c) {
+        ordered.push(c);
+        byId.delete(id);
+      }
+    }
+    for (const rem of byId.values()) ordered.push(rem);
+    return ordered;
+  }, [t, qiblaBearing, settings.tasbih.total, hijri, settings.homeQuickCardOrder]);
+
+  const isBnOnly = settings.translationLanguage === 'bn';
+
+  const orderedSectionIds = useMemo<HomeSectionId[]>(() => {
+    const saved = settings.homeSectionOrder ?? [];
+    const validSet = new Set<string>(DEFAULT_HOME_SECTIONS);
+    const out: HomeSectionId[] = [];
+    for (const id of saved) {
+      if (validSet.has(id) && !out.includes(id as HomeSectionId)) {
+        out.push(id as HomeSectionId);
+      }
+    }
+    for (const id of DEFAULT_HOME_SECTIONS) {
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  }, [settings.homeSectionOrder]);
+
+  const visibleSectionIds = useMemo<HomeSectionId[]>(
+    () => orderedSectionIds.filter((id) => id !== 'ramadan' || showRamadanCard),
+    [orderedSectionIds, showRamadanCard]
+  );
+
+  visibleSectionIdsRef.current = visibleSectionIds;
+
+  const moveHomeSectionToIndex = (fromVisibleIdx: number, toVisibleIdx: number) => {
+    const vis = visibleSectionIdsRef.current;
+    if (fromVisibleIdx < 0 || fromVisibleIdx >= vis.length) return;
+    const clamped = Math.max(0, Math.min(vis.length - 1, toVisibleIdx));
+    if (fromVisibleIdx === clamped) return;
+
+    const nextVis = vis.slice();
+    const [moved] = nextVis.splice(fromVisibleIdx, 1);
+    nextVis.splice(clamped, 0, moved);
+
+    // Re-insert any hidden sections (e.g. 'ramadan' when hidden) back into their saved positions
+    const visSet = new Set<HomeSectionId>(nextVis);
+    const nextFull: HomeSectionId[] = [];
+    let vi = 0;
+    for (const id of orderedSectionIds) {
+      if (visSet.has(id)) {
+        nextFull.push(nextVis[vi++]);
+      } else {
+        nextFull.push(id);
+      }
+    }
+    setHomeSectionOrder(nextFull);
+  };
+
+  const moveHomeSection = (visibleIdx: number, action: 'first' | 'up' | 'down') => {
+    const len = visibleSectionIds.length;
+    let toIdx = -1;
+    if (action === 'first' && visibleIdx > 0) toIdx = 0;
+    else if (action === 'up' && visibleIdx > 0) toIdx = visibleIdx - 1;
+    else if (action === 'down' && visibleIdx < len - 1) toIdx = visibleIdx + 1;
+    if (toIdx === -1) return;
+    setPickedSectionId(null);
+    moveHomeSectionToIndex(visibleIdx, toIdx);
+  };
+
+  const handleSectionHeaderPress = (sectionId: HomeSectionId) => {
+    if (skipNextPressRef.current) {
+      skipNextPressRef.current = false;
+      return;
+    }
+    setPickedHomeCardId(null);
+    if (!pickedSectionId) {
+      setPickedSectionId(sectionId);
+      return;
+    }
+    if (pickedSectionId === sectionId) {
+      setPickedSectionId(null);
+      return;
+    }
+    const vis = visibleSectionIdsRef.current;
+    const fromIdx = vis.indexOf(pickedSectionId);
+    const toIdx = vis.indexOf(sectionId);
+    setPickedSectionId(null);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      moveHomeSectionToIndex(fromIdx, toIdx);
+    }
+  };
+
+  const moveHomeQuickCardToIndex = (fromIdx: number, toIdx: number) => {
+    const ids = quickIdsRef.current.slice();
+    if (fromIdx < 0 || fromIdx >= ids.length) return;
+    const clamped = Math.max(0, Math.min(ids.length - 1, toIdx));
+    if (fromIdx === clamped) return;
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(clamped, 0, moved);
+    setHomeQuickCardOrder(ids);
+  };
+
+  quickIdsRef.current = homeQuickCards.map((c) => c.id);
+  moveHomeSectionToIndexRef.current = moveHomeSectionToIndex;
+  moveHomeQuickCardToIndexRef.current = moveHomeQuickCardToIndex;
+
+  const moveHomeQuickCard = (index: number, action: 'first' | 'up' | 'down' | 'left' | 'right') => {
+    const len = homeQuickCards.length;
+    let toIdx = -1;
+    if (action === 'first' && index > 0) toIdx = 0;
+    else if (action === 'up' && index >= 3) toIdx = index - 3;
+    else if (action === 'down' && index + 3 < len) toIdx = index + 3;
+    else if (action === 'left' && index > 0) toIdx = index - 1;
+    else if (action === 'right' && index < len - 1) toIdx = index + 1;
+    if (toIdx === -1) return;
+    setPickedHomeCardId(null);
+    moveHomeQuickCardToIndex(index, toIdx);
+  };
+
+  const handleHomeCardPressInArrange = (cardId: string) => {
+    if (skipNextPressRef.current) {
+      skipNextPressRef.current = false;
+      return;
+    }
+    setPickedSectionId(null);
+    if (!pickedHomeCardId) {
+      setPickedHomeCardId(cardId);
+      return;
+    }
+    if (pickedHomeCardId === cardId) {
+      setPickedHomeCardId(null);
+      return;
+    }
+    const ids = quickIdsRef.current;
+    const fromIdx = ids.indexOf(pickedHomeCardId);
+    const toIdx = ids.indexOf(cardId);
+    setPickedHomeCardId(null);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      moveHomeQuickCardToIndex(fromIdx, toIdx);
+    }
+  };
+
+  const findSectionAtY = (cy: number, excludeId: HomeSectionId | null): HomeSectionId | null => {
+    const rects = sectionRectsRef.current;
+    const ids = visibleSectionIdsRef.current;
+    for (const id of ids) {
+      if (id === excludeId) continue;
+      const r = rects[id];
+      if (!r) continue;
+      if (cy >= r.y && cy <= r.y + r.height) {
+        return id;
+      }
+    }
+    return null;
+  };
+
+  const findQuickAtPoint = (cx: number, cy: number, excludeId: string | null): string | null => {
+    const rects = quickRectsRef.current;
+    const ids = quickIdsRef.current;
+    for (const id of ids) {
+      if (id === excludeId) continue;
+      const r = rects[id];
+      if (!r) continue;
+      if (cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height) {
+        return id;
+      }
+    }
+    return null;
+  };
+
+  const cancelHoldTimer = () => {
+    if (holdTimerRef.current) {
+      clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdInfoRef.current = null;
+    setHoldProgress(null);
+  };
+
+  const startHoldTimer = (
+    kind: 'section' | 'quick',
+    id: string,
+    label: string,
+    startX: number,
+    startY: number,
+    source: 'web' | 'native'
+  ) => {
+    if (homeArrangeModeRef.current) return;
+    cancelHoldTimer();
+    const startAt = Date.now();
+    holdInfoRef.current = { kind, id, label, startX, startY, startAt, source };
+    holdTimerRef.current = setInterval(() => {
+      const info = holdInfoRef.current;
+      if (!info) {
+        cancelHoldTimer();
+        return;
+      }
+      const elapsedMs = Date.now() - info.startAt;
+      if (elapsedMs >= HOLD_TO_ARRANGE_MS) {
+        const completed = info;
+        cancelHoldTimer();
+        skipNextPressRef.current = true;
+        setHomeArrangeMode(true);
+        if (completed.kind === 'quick') {
+          setPickedSectionId(null);
+          setPickedHomeCardId(completed.id);
+          if (completed.source === 'web') {
+            dragQuickRef.current = {
+              active: false,
+              id: completed.id,
+              startX: completed.startX,
+              startY: completed.startY,
+              hoverId: null,
+            };
+          }
+        } else {
+          setPickedHomeCardId(null);
+          setPickedSectionId(completed.id as HomeSectionId);
+          if (completed.source === 'web') {
+            dragSectionRef.current = {
+              active: false,
+              id: completed.id as HomeSectionId,
+              startY: completed.startY,
+              hoverId: null,
+            };
+          }
+        }
+        return;
+      }
+      if (elapsedMs >= HOLD_BANNER_DELAY_MS) {
+        setHoldProgress({ elapsedMs, label: info.label });
+      }
+    }, 80);
+  };
+
+  const resetSectionDrag = () => {
+    dragSectionRef.current = { active: false, id: null, startY: 0, hoverId: null };
+    sectionTouchIdRef.current = null;
+    setDraggingSectionId(null);
+    setHoverSectionId(null);
+    setSectionDragOffsetY(0);
+  };
+
+  const resetQuickDrag = () => {
+    dragQuickRef.current = { active: false, id: null, startX: 0, startY: 0, hoverId: null };
+    quickTouchIdRef.current = null;
+    setDraggingQuickCardId(null);
+    setHoverQuickCardId(null);
+    setQuickDragOffset({ x: 0, y: 0 });
+  };
+
+  useEffect(() => {
+    if (!homeArrangeMode) {
+      setPickedSectionId(null);
+      setPickedHomeCardId(null);
+      resetSectionDrag();
+      resetQuickDrag();
+    } else {
+      cancelHoldTimer();
+    }
+  }, [homeArrangeMode]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) {
+        clearInterval(holdTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const handleMouseMove = (e: MouseEvent) => {
+      // Cancel pending 5s hold if user moved mouse to scroll
+      const hold = holdInfoRef.current;
+      if (hold && hold.source === 'web') {
+        if (Math.hypot(e.clientX - hold.startX, e.clientY - hold.startY) > HOLD_MOVE_CANCEL_PX) {
+          cancelHoldTimer();
+        }
+      }
+
+      // Quick card 2D drag takes priority over section drag
+      const dq = dragQuickRef.current;
+      if (dq.id) {
+        const dx = e.clientX - dq.startX;
+        const dy = e.clientY - dq.startY;
+        if (!dq.active) {
+          if (Math.hypot(dx, dy) <= 8) return;
+          dq.active = true;
+          setPickedHomeCardId(null);
+          setPickedSectionId(null);
+          setDraggingQuickCardId(dq.id);
+        }
+        e.preventDefault();
+        setQuickDragOffset({ x: dx, y: dy });
+        const orig = quickRectsRef.current[dq.id];
+        if (orig) {
+          const hit = findQuickAtPoint(orig.x + orig.width / 2 + dx, orig.y + orig.height / 2 + dy, dq.id);
+          dq.hoverId = hit;
+          setHoverQuickCardId(hit);
+        }
+        return;
+      }
+
+      // Section vertical drag
+      const ds = dragSectionRef.current;
+      if (ds.id) {
+        const dy = e.clientY - ds.startY;
+        if (!ds.active) {
+          if (Math.abs(dy) <= 8) return;
+          ds.active = true;
+          setPickedSectionId(null);
+          setPickedHomeCardId(null);
+          setDraggingSectionId(ds.id);
+        }
+        e.preventDefault();
+        setSectionDragOffsetY(dy);
+        const orig = sectionRectsRef.current[ds.id];
+        if (orig) {
+          const hit = findSectionAtY(orig.y + orig.height / 2 + dy, ds.id);
+          ds.hoverId = hit;
+          setHoverSectionId(hit);
+        }
+      }
+    };
+
+    const handleMouseUp = () => {
+      if (holdInfoRef.current?.source === 'web') {
+        cancelHoldTimer();
+      }
+
+      const dq = dragQuickRef.current;
+      if (dq.id) {
+        if (dq.active) {
+          skipNextPressRef.current = true;
+          setTimeout(() => {
+            skipNextPressRef.current = false;
+          }, 160);
+          if (dq.hoverId && dq.hoverId !== dq.id) {
+            const ids = quickIdsRef.current;
+            const fromIdx = ids.indexOf(dq.id);
+            const toIdx = ids.indexOf(dq.hoverId);
+            if (fromIdx !== -1 && toIdx !== -1) {
+              moveHomeQuickCardToIndexRef.current(fromIdx, toIdx);
+            }
+          }
+        } else if (skipNextPressRef.current) {
+          setTimeout(() => {
+            skipNextPressRef.current = false;
+          }, 180);
+        }
+        resetQuickDrag();
+      }
+
+      const ds = dragSectionRef.current;
+      if (ds.id) {
+        if (ds.active) {
+          skipNextPressRef.current = true;
+          setTimeout(() => {
+            skipNextPressRef.current = false;
+          }, 160);
+          if (ds.hoverId && ds.hoverId !== ds.id) {
+            const vis = visibleSectionIdsRef.current;
+            const fromIdx = vis.indexOf(ds.id);
+            const toIdx = vis.indexOf(ds.hoverId);
+            if (fromIdx !== -1 && toIdx !== -1) {
+              moveHomeSectionToIndexRef.current(fromIdx, toIdx);
+            }
+          }
+        } else if (skipNextPressRef.current) {
+          setTimeout(() => {
+            skipNextPressRef.current = false;
+          }, 180);
+        }
+        resetSectionDrag();
+      } else if (skipNextPressRef.current) {
+        setTimeout(() => {
+          skipNextPressRef.current = false;
+        }, 180);
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
+  const quickGridPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, g) =>
+          Platform.OS !== 'web' &&
+          homeArrangeModeRef.current &&
+          !ctrlPressedRef.current &&
+          Boolean(quickTouchIdRef.current) &&
+          Math.hypot(g.dx, g.dy) > 8,
+        onPanResponderGrant: () => {
+          const cardId = quickTouchIdRef.current;
+          if (!cardId) return;
+          dragQuickRef.current = { active: true, id: cardId, startX: 0, startY: 0, hoverId: null };
+          setPickedHomeCardId(null);
+          setPickedSectionId(null);
+          setDraggingQuickCardId(cardId);
+        },
+        onPanResponderMove: (_evt, g) => {
+          const dq = dragQuickRef.current;
+          if (!dq.active || !dq.id) return;
+          setQuickDragOffset({ x: g.dx, y: g.dy });
+          const orig = quickRectsRef.current[dq.id];
+          if (orig) {
+            const hit = findQuickAtPoint(orig.x + orig.width / 2 + g.dx, orig.y + orig.height / 2 + g.dy, dq.id);
+            dq.hoverId = hit;
+            setHoverQuickCardId(hit);
+          }
+        },
+        onPanResponderRelease: () => {
+          const dq = dragQuickRef.current;
+          if (dq.active && dq.id) {
+            skipNextPressRef.current = true;
+            setTimeout(() => {
+              skipNextPressRef.current = false;
+            }, 160);
+            if (dq.hoverId && dq.hoverId !== dq.id) {
+              const ids = quickIdsRef.current;
+              const fromIdx = ids.indexOf(dq.id);
+              const toIdx = ids.indexOf(dq.hoverId);
+              if (fromIdx !== -1 && toIdx !== -1) {
+                moveHomeQuickCardToIndexRef.current(fromIdx, toIdx);
+              }
+            }
+          }
+          resetQuickDrag();
+        },
+        onPanResponderTerminate: () => {
+          resetQuickDrag();
+        },
+      }),
+    []
+  );
+
+  const sectionsPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, g) =>
+          Platform.OS !== 'web' &&
+          homeArrangeModeRef.current &&
+          !ctrlPressedRef.current &&
+          !quickTouchIdRef.current &&
+          Boolean(sectionTouchIdRef.current) &&
+          Math.abs(g.dy) > 8,
+        onPanResponderGrant: () => {
+          const sectionId = sectionTouchIdRef.current;
+          if (!sectionId) return;
+          dragSectionRef.current = { active: true, id: sectionId, startY: 0, hoverId: null };
+          setPickedSectionId(null);
+          setPickedHomeCardId(null);
+          setDraggingSectionId(sectionId);
+        },
+        onPanResponderMove: (_evt, g) => {
+          const ds = dragSectionRef.current;
+          if (!ds.active || !ds.id) return;
+          setSectionDragOffsetY(g.dy);
+          const orig = sectionRectsRef.current[ds.id];
+          if (orig) {
+            const hit = findSectionAtY(orig.y + orig.height / 2 + g.dy, ds.id);
+            ds.hoverId = hit;
+            setHoverSectionId(hit);
+          }
+        },
+        onPanResponderRelease: () => {
+          const ds = dragSectionRef.current;
+          if (ds.active && ds.id) {
+            skipNextPressRef.current = true;
+            setTimeout(() => {
+              skipNextPressRef.current = false;
+            }, 160);
+            if (ds.hoverId && ds.hoverId !== ds.id) {
+              const vis = visibleSectionIdsRef.current;
+              const fromIdx = vis.indexOf(ds.id);
+              const toIdx = vis.indexOf(ds.hoverId);
+              if (fromIdx !== -1 && toIdx !== -1) {
+                moveHomeSectionToIndexRef.current(fromIdx, toIdx);
+              }
+            }
+          }
+          resetSectionDrag();
+        },
+        onPanResponderTerminate: () => {
+          resetSectionDrag();
+        },
+      }),
+    []
+  );
+
+  const handleWebSectionMouseDown = (sectionId: HomeSectionId, label: string, e: unknown) => {
+    if (Platform.OS !== 'web') return;
+    const ev = e as {
+      button?: number;
+      clientX?: number;
+      clientY?: number;
+      target?: { closest?: (sel: string) => Element | null } | null;
+    };
+    if (typeof ev.button === 'number' && ev.button !== 0) return;
+    if (ctrlPressedRef.current || ev.target?.closest?.('[data-home-ctrl="true"]')) return;
+    if (ev.target?.closest?.('[data-quick-card="true"]')) return;
+    if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+
+    if (homeArrangeModeRef.current) {
+      dragSectionRef.current = { active: false, id: sectionId, startY: ev.clientY, hoverId: null };
+    } else {
+      startHoldTimer('section', sectionId, label, ev.clientX, ev.clientY, 'web');
+    }
+  };
+
+  const handleWebQuickMouseDown = (cardId: string, label: string, e: unknown) => {
+    if (Platform.OS !== 'web') return;
+    const ev = e as {
+      button?: number;
+      clientX?: number;
+      clientY?: number;
+      stopPropagation?: () => void;
+      target?: { closest?: (sel: string) => Element | null } | null;
+    };
+    if (typeof ev.button === 'number' && ev.button !== 0) return;
+    if (ctrlPressedRef.current || ev.target?.closest?.('[data-home-ctrl="true"]')) return;
+    if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+    ev.stopPropagation?.();
+
+    if (homeArrangeModeRef.current) {
+      dragQuickRef.current = {
+        active: false,
+        id: cardId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        hoverId: null,
+      };
+    } else {
+      startHoldTimer('quick', cardId, label, ev.clientX, ev.clientY, 'web');
+    }
+  };
+
+  const webCtrlProps =
+    Platform.OS === 'web'
+      ? ({ 'data-home-ctrl': 'true' } as Record<string, unknown>)
+      : {};
+  const webQuickProps =
+    Platform.OS === 'web'
+      ? ({ 'data-quick-card': 'true' } as Record<string, unknown>)
+      : {};
+
+  const renderSectionContent = (sectionId: HomeSectionId) => {
+    switch (sectionId) {
+      case 'hero':
+        return (
+          <LinearGradient
+            colors={colors.heroGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.heroCard}>
+            <IslamicPattern color="#F2D67B" opacity={0.1} size={58} />
+
+            <View style={styles.heroHeader}>
+              <Pressable
+                onPress={() => {
+                  if (homeArrangeMode || skipNextPressRef.current) return;
+                  setCalendarModalOpen(true);
+                }}
+                style={styles.hijriPill}>
+                <Ionicons name="moon" size={12} color="#F2D67B" />
+                <Text style={styles.hijriText}>{hijri.formatted}</Text>
+              </Pressable>
+              <View style={styles.adhanActivePill}>
+                <Ionicons name="notifications" size={11} color="#043528" />
+                <Text style={styles.adhanActiveText}>
+                  {fardEnabledCount}/5 {t.adhanActiveSuffix}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={styles.gregorianText}>{gregorianLabel}</Text>
+            <Text style={styles.banglaDateText}>{banglaDateLabel}</Text>
+
+            <View style={styles.heroMainRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.nextLabel}>{t.nextPrayer}</Text>
+                <View style={styles.nextTitleRow}>
+                  <Text style={styles.nextPrayerName}>{nextMeta.label}</Text>
+                  <Text style={styles.nextPrayerArabic}>{nextMeta.arabic}</Text>
+                </View>
+                <Text style={styles.nextPrayerClock}>
+                  {t.atLabel} {formatPrayerTime(daily.nextPrayerTime)}
+                </Text>
+              </View>
+
+              <View style={styles.countdownBox}>
+                <Text style={styles.countdownLabel}>{t.inLabel}</Text>
+                <Text style={styles.countdownTime}>
+                  {formatCountdown(daily.remainingMs)}
+                </Text>
+              </View>
+            </View>
+
+            {/* Interval Progress Bar */}
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${Math.max(4, daily.progress * 100)}%` },
+                ]}
+              />
+            </View>
+
+            <View style={styles.heroFooter}>
+              <View style={styles.heroMetaItem}>
+                <Ionicons name="compass-outline" size={13} color="#F2D67B" />
+                <Text style={styles.heroMetaText}>
+                  Qibla {Math.round(qiblaBearing)}°
+                </Text>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  if (homeArrangeMode || skipNextPressRef.current) return;
+                  playAdhan({
+                    prayerLabel: nextMeta.label,
+                    prayerArabic: nextMeta.arabic,
+                    muezzinId: settings.muezzin,
+                    isPreview: true,
+                  });
+                }}
+                style={({ pressed }) => [
+                  styles.previewAdhanBtn,
+                  pressed && !homeArrangeMode && { opacity: 0.85 },
+                ]}>
+                <Ionicons
+                  name={activeAdhan ? 'volume-high' : 'play'}
+                  size={13}
+                  color="#043528"
+                />
+                <Text style={styles.previewAdhanText}>{t.previewAdhan}</Text>
+              </Pressable>
+            </View>
+          </LinearGradient>
+        );
+
+      case 'prayer_times':
+        return (
+          <View style={{ gap: Spacing.lg }}>
+            <View style={styles.sectionHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                  {t.todaysPrayerTimes}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    if (homeArrangeMode || skipNextPressRef.current) return;
+                    router.push({ pathname: '/(tabs)/tools', params: { tab: 'calendar' } });
+                  }}
+                  style={[styles.todayBadge, { backgroundColor: colors.primarySoft, borderColor: colors.border }]}>
+                  <Text style={[styles.todayBadgeText, { color: colors.primary }]}>
+                    {todaySummary.completed}/5 • {todaySummary.totalRakats}R
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={[styles.methodChip, { color: colors.textMuted }]}>
+                {settings.calculationMethod} • {settings.madhab === 'hanafi' ? 'Hanafi' : 'Shafi‘i'}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.scheduleCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              {daily.schedule.map((item, idx) => {
+                const fardKey = item.isFard ? (item.key as FardPrayerName) : null;
+                const alertMode = fardKey ? settings.prayerAlerts[fardKey] : null;
+                const alertMeta = alertMode ? getAlertMeta(alertMode) : null;
+                const logEntry = fardKey ? getEntry(todayKey, fardKey) : undefined;
+                const logStatus: PrayerLogStatus = logEntry?.status ?? 'unmarked';
+                const isHighlighted = item.isNext;
+
+                return (
+                  <Pressable
+                    key={item.key}
+                    disabled={!item.isFard}
+                    onPress={() => {
+                      if (homeArrangeMode || skipNextPressRef.current) return;
+                      if (fardKey) {
+                        setSelectedPrayer({ key: fardKey, calculatedTime: item.calculatedTime });
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.prayerRow,
+                      idx < daily.schedule.length - 1 && {
+                        borderBottomWidth: 1,
+                        borderBottomColor: colors.borderSubtle,
+                      },
+                      isHighlighted && {
+                        backgroundColor: colors.primarySoft,
+                      },
+                      pressed && item.isFard && !homeArrangeMode && { opacity: 0.85 },
+                    ]}>
+                    <View style={styles.prayerLeft}>
+                      {fardKey ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            if (homeArrangeMode || skipNextPressRef.current) return;
+                            if (Platform.OS !== 'web') {
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                            }
+                            cyclePrayerLog(todayKey, fardKey);
+                          }}
+                          hitSlop={8}
+                          accessibilityLabel={`Mark ${item.label} status`}
+                          style={[
+                            styles.checkCircle,
+                            {
+                              backgroundColor:
+                                logStatus === 'prayed'
+                                  ? colors.success
+                                  : logStatus === 'qaza'
+                                  ? colors.gold
+                                  : logStatus === 'missed'
+                                  ? colors.danger
+                                  : 'transparent',
+                              borderColor:
+                                logStatus === 'prayed'
+                                  ? colors.success
+                                  : logStatus === 'qaza'
+                                  ? colors.gold
+                                  : logStatus === 'missed'
+                                  ? colors.danger
+                                  : colors.border,
+                            },
+                          ]}>
+                          {logStatus === 'prayed' ? (
+                            <Ionicons name="checkmark" size={14} color="#FAF6EE" />
+                          ) : logStatus === 'qaza' ? (
+                            <Ionicons name="refresh" size={13} color="#042C22" />
+                          ) : logStatus === 'missed' ? (
+                            <Ionicons name="close" size={14} color="#FAF6EE" />
+                          ) : null}
+                        </Pressable>
+                      ) : (
+                        <View
+                          style={[
+                            styles.prayerIconBox,
+                            { backgroundColor: colors.surfaceElevated },
+                          ]}>
+                          <Ionicons
+                            name={getPrayerIcon(item.key)}
+                            size={16}
+                            color={colors.textSecondary}
+                          />
+                        </View>
+                      )}
+
+                      <View>
+                        <View style={styles.prayerNameLine}>
+                          <Text
+                            style={[
+                              styles.prayerName,
+                              {
+                                color: isHighlighted ? colors.primary : colors.text,
+                                opacity: item.isPassed && !item.isCurrent ? 0.65 : 1,
+                              },
+                            ]}>
+                            {item.label}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.prayerArabicSmall,
+                              { color: colors.textMuted },
+                            ]}>
+                            {item.arabicLabel}
+                          </Text>
+                          {isHighlighted ? (
+                            <View
+                              style={[
+                                styles.nextBadge,
+                                { backgroundColor: colors.gold },
+                              ]}>
+                              <Text style={styles.nextBadgeText}>NEXT</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        {!item.isFard ? (
+                          <Text style={[styles.sunriseNote, { color: colors.textMuted }]}>
+                            End of Fajr time
+                          </Text>
+                        ) : logEntry && logStatus !== 'unmarked' && logStatus !== 'missed' ? (
+                          <Text style={[styles.sunriseNote, { color: logStatus === 'qaza' ? colors.gold : colors.success }]}>
+                            {logStatus === 'qaza' ? 'Qaza' : 'Prayed'} • {logEntry.fardRakats + logEntry.sunnahRakats} Rakats
+                          </Text>
+                        ) : logStatus === 'missed' ? (
+                          <Text style={[styles.sunriseNote, { color: colors.danger }]}>
+                            Missed • Qaza pending
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    <View style={styles.prayerRight}>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text
+                          style={[
+                            styles.prayerTime,
+                            {
+                              color: isHighlighted ? colors.primary : colors.text,
+                              opacity: item.isPassed && !item.isCurrent ? 0.65 : 1,
+                            },
+                          ]}>
+                          {formatPrayerTime(item.time)}
+                        </Text>
+                        {item.adjustmentTag ? (
+                          <Text style={[styles.customTagText, { color: colors.gold }]}>
+                            {item.adjustmentTag}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      {item.isFard && alertMeta ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            if (homeArrangeMode || skipNextPressRef.current) return;
+                            cyclePrayerAlert(item.key as FardPrayerName);
+                          }}
+                          accessibilityLabel={`Toggle ${item.label} alert mode`}
+                          style={({ pressed }) => [
+                            styles.alertBtn,
+                            {
+                              backgroundColor:
+                                alertMode === 'adhan'
+                                  ? colors.goldSoft
+                                  : alertMode === 'vibrate'
+                                  ? colors.surfaceElevated
+                                  : 'transparent',
+                              borderColor:
+                                alertMode === 'adhan' ? colors.goldBorder : colors.border,
+                            },
+                            pressed && !homeArrangeMode && { opacity: 0.7 },
+                          ]}>
+                          <Ionicons
+                            name={alertMeta.icon}
+                            size={16}
+                            color={
+                              alertMode === 'adhan'
+                                ? colors.gold
+                                : alertMode === 'vibrate'
+                                ? colors.primary
+                                : colors.textMuted
+                            }
+                          />
+                        </Pressable>
+                      ) : (
+                        <View style={styles.alertPlaceholder} />
+                      )}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.muezzinHint, { color: colors.textMuted }]}>
+              Tap any prayer to log Rakats or customize Adhan time • Tap ○ to quick-check
+            </Text>
+          </View>
+        );
+
+      case 'ramadan':
+        return (
+          <View style={!homeArrangeMode ? { marginTop: 14 } : undefined}>
+            <RamadanPanel
+              showDuas={false}
+              onHideFromHome={() => {
+                if (homeArrangeMode || skipNextPressRef.current) return;
+                setRamadanHomeMode(isRamadanNow ? 'hide' : 'auto');
+              }}
+            />
+          </View>
+        );
+
+      case 'quick_tools':
+        return (
+          <View
+            style={styles.quickGrid}
+            {...(Platform.OS !== 'web' && homeArrangeMode ? quickGridPanResponder.panHandlers : {})}>
+            {homeQuickCards.map((card, idx) => {
+              const isPicked = pickedHomeCardId === card.id;
+              const isDragging = draggingQuickCardId === card.id;
+              const isHover = hoverQuickCardId === card.id;
+              const canUp = idx >= 3;
+              const canDown = idx + 3 < homeQuickCards.length;
+              const canLeft = idx > 0;
+              const canRight = idx < homeQuickCards.length - 1;
+              const webQuickDragProps =
+                Platform.OS === 'web'
+                  ? ({
+                      onMouseDown: (e: unknown) => handleWebQuickMouseDown(card.id, card.label, e),
+                    } as Record<string, unknown>)
+                  : {};
+
+              return (
+                <View
+                  key={card.id}
+                  {...webQuickProps}
+                  {...webQuickDragProps}
+                  onLayout={(e) => {
+                    const { x, y, width, height } = e.nativeEvent.layout;
+                    quickRectsRef.current[card.id] = { x, y, width, height };
+                  }}
+                  onTouchStart={(e) => {
+                    if (ctrlPressedRef.current) return;
+                    if (homeArrangeMode) {
+                      quickTouchIdRef.current = card.id;
+                    } else {
+                      const { pageX, pageY } = e.nativeEvent;
+                      quickTouchIdRef.current = card.id;
+                      startHoldTimer('quick', card.id, card.label, pageX, pageY, 'native');
+                    }
+                  }}
+                  style={[
+                    styles.quickCard,
+                    {
+                      backgroundColor: isHover
+                        ? colors.goldSoft
+                        : isPicked
+                        ? colors.primarySoft
+                        : colors.surface,
+                      borderColor: isHover || isPicked || isDragging
+                        ? colors.gold
+                        : homeArrangeMode
+                        ? colors.gold
+                        : colors.border,
+                      borderWidth: isHover || isPicked || isDragging ? 1.8 : 1,
+                      zIndex: isDragging ? 60 : 1,
+                      opacity: isDragging ? 0.94 : 1,
+                    },
+                    Platform.OS === 'web'
+                      ? ({
+                          cursor: homeArrangeMode
+                            ? isDragging
+                              ? 'grabbing'
+                              : 'grab'
+                            : 'pointer',
+                          userSelect: homeArrangeMode || holdProgress ? 'none' : undefined,
+                        } as object)
+                      : null,
+                    isDragging
+                      ? {
+                          transform: [
+                            { translateX: quickDragOffset.x },
+                            { translateY: quickDragOffset.y },
+                            { scale: 1.04 },
+                          ],
+                          shadowColor: '#000',
+                          shadowOpacity: 0.22,
+                          shadowRadius: 10,
+                          shadowOffset: { width: 0, height: 6 },
+                          elevation: 10,
+                        }
+                      : null,
+                  ]}>
+                  <Pressable
+                    onPress={() => {
+                      if (homeArrangeMode) {
+                        handleHomeCardPressInArrange(card.id);
+                      } else if (skipNextPressRef.current) {
+                        skipNextPressRef.current = false;
+                      } else {
+                        card.onPress();
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      homeArrangeMode
+                        ? isPicked
+                          ? `Selected ${card.label}, tap destination`
+                          : `Move ${card.label}`
+                        : `Open ${card.label}`
+                    }
+                    style={styles.quickCardInner}>
+                    <View
+                      style={[
+                        styles.quickIcon,
+                        {
+                          backgroundColor: card.isGold
+                            ? colors.goldSoft
+                            : colors.primarySoft,
+                        },
+                      ]}>
+                      {card.iconLib === 'mci' ? (
+                        <MaterialCommunityIcons
+                          name={card.icon as React.ComponentProps<typeof MaterialCommunityIcons>['name']}
+                          size={19}
+                          color={card.isGold ? colors.gold : colors.primary}
+                        />
+                      ) : (
+                        <Ionicons
+                          name={card.icon as React.ComponentProps<typeof Ionicons>['name']}
+                          size={18}
+                          color={card.isGold ? colors.gold : colors.primary}
+                        />
+                      )}
+                    </View>
+                    <Text style={[styles.quickLabel, { color: colors.text }]} numberOfLines={1}>
+                      {card.label}
+                    </Text>
+                    <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
+                      {card.sub}
+                    </Text>
+                  </Pressable>
+
+                  {homeArrangeMode ? (
+                    <View
+                      {...webCtrlProps}
+                      onTouchStart={() => {
+                        ctrlPressedRef.current = true;
+                      }}
+                      onTouchEnd={() => {
+                        setTimeout(() => {
+                          ctrlPressedRef.current = false;
+                        }, 60);
+                      }}
+                      style={styles.quickCtrlWrap}>
+                      <Pressable
+                        onPress={() => moveHomeQuickCard(idx, 'first')}
+                        disabled={idx === 0}
+                        accessibilityLabel={`Move ${card.label} to first`}
+                        style={[
+                          styles.quickFirstBtn,
+                          {
+                            backgroundColor: idx === 0 ? colors.surfaceElevated : colors.goldSoft,
+                            opacity: idx === 0 ? 0.4 : 1,
+                          },
+                        ]}>
+                        <Text
+                          style={{
+                            fontFamily: Fonts.bold,
+                            fontSize: 9.5,
+                            color: idx === 0 ? colors.textMuted : colors.gold,
+                          }}>
+                          1st
+                        </Text>
+                      </Pressable>
+                      <View style={styles.quickCtrlRow}>
+                        <Pressable
+                          onPress={() => moveHomeQuickCard(idx, 'left')}
+                          disabled={!canLeft}
+                          accessibilityLabel={`Move ${card.label} left`}
+                          style={[
+                            styles.quickMiniBtn,
+                            { backgroundColor: colors.surfaceElevated, opacity: canLeft ? 1 : 0.35 },
+                          ]}>
+                          <Ionicons name="arrow-back" size={11} color={colors.text} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => moveHomeQuickCard(idx, 'up')}
+                          disabled={!canUp}
+                          accessibilityLabel={`Move ${card.label} up`}
+                          style={[
+                            styles.quickMiniBtn,
+                            { backgroundColor: colors.surfaceElevated, opacity: canUp ? 1 : 0.35 },
+                          ]}>
+                          <Ionicons name="arrow-up" size={11} color={colors.text} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => moveHomeQuickCard(idx, 'down')}
+                          disabled={!canDown}
+                          accessibilityLabel={`Move ${card.label} down`}
+                          style={[
+                            styles.quickMiniBtn,
+                            { backgroundColor: colors.surfaceElevated, opacity: canDown ? 1 : 0.35 },
+                          ]}>
+                          <Ionicons name="arrow-down" size={11} color={colors.text} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => moveHomeQuickCard(idx, 'right')}
+                          disabled={!canRight}
+                          accessibilityLabel={`Move ${card.label} right`}
+                          style={[
+                            styles.quickMiniBtn,
+                            { backgroundColor: colors.surfaceElevated, opacity: canRight ? 1 : 0.35 },
+                          ]}>
+                          <Ionicons name="arrow-forward" size={11} color={colors.text} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        );
+
+      case 'salah_guide':
+        return (
+          <View
+            style={[
+              styles.guideCard,
+              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            ]}>
+            <View style={styles.guideHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.guideEyebrow, { color: colors.gold }]}>
+                  {settings.translationLanguage === 'bn'
+                    ? 'নামাজ ও সুন্নাহ গাইড'
+                    : 'SALAH GUIDE & SUNNAH'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  if (homeArrangeMode || skipNextPressRef.current) return;
+                  router.push('/salah-guide');
+                }}
+                style={[styles.guideOpenBtn, { backgroundColor: colors.primary }]}>
+                <Ionicons name="arrow-forward" size={16} color="#F2D67B" />
+              </Pressable>
+            </View>
+
+            <View style={styles.guideGrid}>
+              {(
+                [
+                  { key: 'rakats', labelEn: 'Rakat Chart', labelBn: 'রাকাত ছক', icon: 'grid-outline' },
+                  { key: 'steps', labelEn: 'How to Pray', labelBn: 'নামাজের নিয়ম', icon: 'walk-outline' },
+                  { key: 'special', labelEn: 'Eid / Janazah', labelBn: 'ঈদ / জানাযা', icon: 'star-outline' },
+                  { key: 'sunnah', labelEn: 'Prophet ﷺ Day', labelBn: 'নবীজীর ﷺ আমল', icon: 'sunny-outline' },
+                ] as {
+                  key: string;
+                  labelEn: string;
+                  labelBn: string;
+                  icon: React.ComponentProps<typeof Ionicons>['name'];
+                }[]
+              ).map((item) => (
+                <Pressable
+                  key={item.key}
+                  onPress={() => {
+                    if (homeArrangeMode || skipNextPressRef.current) return;
+                    router.push({ pathname: '/salah-guide', params: { section: item.key } });
+                  }}
+                  style={({ pressed }) => [
+                    styles.guideTile,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.borderSubtle,
+                    },
+                    pressed && !homeArrangeMode && { opacity: 0.8 },
+                  ]}>
+                  <Ionicons name={item.icon} size={16} color={colors.primary} />
+                  <Text
+                    style={[
+                      styles.guideTileText,
+                      {
+                        color: colors.text,
+                        fontFamily:
+                          settings.translationLanguage === 'bn'
+                            ? Fonts.banglaSemiBold
+                            : Fonts.semiBold,
+                      },
+                    ]}>
+                    {settings.translationLanguage === 'bn' ? item.labelBn : item.labelEn}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        );
+
+      case 'reflection':
+        return (
+          <View
+            style={[
+              styles.reflectionCard,
+              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            ]}>
+            <View style={styles.reflectionTop}>
+              <View style={[styles.reflectionBadge, { backgroundColor: colors.goldSoft }]}>
+                <Ionicons name="sparkles" size={12} color={colors.gold} />
+                <Text style={[styles.reflectionBadgeText, { color: colors.gold }]}>
+                  VERSE OF THE DAY
+                </Text>
+              </View>
+              <Text style={[styles.reflectionRef, { color: colors.textMuted }]}>
+                {dailyReflection.reference}
+              </Text>
+            </View>
+            <Text style={[styles.reflectionArabic, { color: colors.primary }]}>
+              {dailyReflection.arabic}
+            </Text>
+            {settings.translationLanguage === 'en' || settings.translationLanguage === 'both' ? (
+              <Text style={[styles.reflectionTranslation, { color: colors.textSecondary }]}>
+                “{dailyReflection.translation}”
+              </Text>
+            ) : null}
+            {settings.translationLanguage === 'bn' || settings.translationLanguage === 'both' ? (
+              <Text
+                style={[
+                  styles.reflectionTranslation,
+                  { color: colors.textSecondary, fontFamily: Fonts.bangla, lineHeight: 24 },
+                ]}>
+                “{dailyReflection.translationBn}”
+              </Text>
+            ) : null}
+          </View>
+        );
+    }
+  };
+
+  const holdSecondsLeft = holdProgress
+    ? Math.max(1, Math.ceil((HOLD_TO_ARRANGE_MS - holdProgress.elapsedMs) / 1000))
+    : 0;
+  const holdFraction = holdProgress
+    ? Math.min(1, holdProgress.elapsedMs / HOLD_TO_ARRANGE_MS)
+    : 0;
 
   return (
     <ScreenContainer style={[styles.safe, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={!draggingSectionId && !draggingQuickCardId}>
         {/* Top Greeting Bar */}
         <View style={styles.topRow}>
           <View style={styles.brandGroup}>
@@ -203,623 +1607,265 @@ export default function SalahHomeScreen() {
           </Pressable>
         </View>
 
-        {/* Emerald & Gold Hero Prayer Card */}
-        <LinearGradient
-          colors={colors.heroGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.heroCard}>
-          <IslamicPattern color="#F2D67B" opacity={0.1} size={58} />
-
-          <View style={styles.heroHeader}>
-            <Pressable
-              onPress={() => setCalendarModalOpen(true)}
-              style={styles.hijriPill}>
-              <Ionicons name="moon" size={12} color="#F2D67B" />
-              <Text style={styles.hijriText}>{hijri.formatted}</Text>
-            </Pressable>
-            <View style={styles.adhanActivePill}>
-              <Ionicons name="notifications" size={11} color="#043528" />
-              <Text style={styles.adhanActiveText}>
-                {fardEnabledCount}/5 {t.adhanActiveSuffix}
-              </Text>
+        {/* Unified Home Arrange Mode Bar */}
+        {homeArrangeMode ? (
+          <View
+            style={[
+              styles.homeArrangeBar,
+              { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder },
+            ]}>
+            <Text
+              style={{ flex: 1, fontFamily: Fonts.semiBold, fontSize: 11, color: colors.text }}
+              numberOfLines={2}>
+              {pickedSectionId || pickedHomeCardId
+                ? isBnOnly
+                  ? 'যেখানে সরাতে চান সেই কার্ডে ট্যাপ করুন'
+                  : 'Tap destination card to move here'
+                : isBnOnly
+                ? 'কার্ড টেনে, ট্যাপ করে বা তীর চিহ্নে সরান'
+                : 'Drag any card, tap to move, or use arrows'}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <Pressable
+                onPress={() => {
+                  setPickedSectionId(null);
+                  setPickedHomeCardId(null);
+                  setHomeSectionOrder([]);
+                  setHomeQuickCardOrder([]);
+                }}
+                style={[
+                  styles.quickArrangeBtn,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                <Text style={{ fontFamily: Fonts.semiBold, fontSize: 10.5, color: colors.textSecondary }}>
+                  {isBnOnly ? 'রিসেট' : 'Reset'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setPickedSectionId(null);
+                  setPickedHomeCardId(null);
+                  setHomeArrangeMode(false);
+                }}
+                style={[
+                  styles.quickArrangeBtn,
+                  { backgroundColor: colors.primary, borderColor: colors.primary },
+                ]}>
+                <Text style={{ fontFamily: Fonts.bold, fontSize: 10.5, color: '#FAF6EE' }}>
+                  {isBnOnly ? 'শেষ' : 'Done'}
+                </Text>
+              </Pressable>
             </View>
           </View>
+        ) : null}
 
-          <Text style={styles.gregorianText}>{gregorianLabel}</Text>
-
-          <View style={styles.heroMainRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.nextLabel}>{t.nextPrayer}</Text>
-              <View style={styles.nextTitleRow}>
-                <Text style={styles.nextPrayerName}>{nextMeta.label}</Text>
-                <Text style={styles.nextPrayerArabic}>{nextMeta.arabic}</Text>
-              </View>
-              <Text style={styles.nextPrayerClock}>
-                {t.atLabel} {formatPrayerTime(daily.nextPrayerTime)}
-              </Text>
-            </View>
-
-            <View style={styles.countdownBox}>
-              <Text style={styles.countdownLabel}>{t.inLabel}</Text>
-              <Text style={styles.countdownTime}>
-                {formatCountdown(daily.remainingMs)}
-              </Text>
-            </View>
-          </View>
-
-          {/* Interval Progress Bar */}
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${Math.max(4, daily.progress * 100)}%` },
-              ]}
-            />
-          </View>
-
-          <View style={styles.heroFooter}>
-            <View style={styles.heroMetaItem}>
-              <Ionicons name="compass-outline" size={13} color="#F2D67B" />
-              <Text style={styles.heroMetaText}>
-                Qibla {Math.round(qiblaBearing)}°
-              </Text>
-            </View>
-
-            <Pressable
-              onPress={() =>
-                playAdhan({
-                  prayerLabel: nextMeta.label,
-                  prayerArabic: nextMeta.arabic,
-                  muezzinId: settings.muezzin,
-                  isPreview: true,
-                })
-              }
-              style={({ pressed }) => [
-                styles.previewAdhanBtn,
-                pressed && { opacity: 0.85 },
-              ]}>
-              <Ionicons
-                name={activeAdhan ? 'volume-high' : 'play'}
-                size={13}
-                color="#043528"
-              />
-              <Text style={styles.previewAdhanText}>{t.previewAdhan}</Text>
-            </Pressable>
-          </View>
-        </LinearGradient>
-
-        {/* Quick Tools Strip */}
-        <View style={styles.quickStrip}>
-          <Pressable
-            onPress={() => router.push('/(tabs)/tools')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="compass" size={19} color={colors.primary} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.qibla}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {Math.round(qiblaBearing)}°
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() =>
-              router.push({ pathname: '/(tabs)/tools', params: { tab: 'tasbih' } })
-            }
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-              <MaterialCommunityIcons
-                name="counter"
-                size={19}
-                color={colors.gold}
-              />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.tasbih}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {settings.tasbih.total} {t.dhikrLabel}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/(tabs)/quran')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="book" size={18} color={colors.primary} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.quran}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {t.surahsCountLabel}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setCalendarModalOpen(true)}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-              <Ionicons name="calendar" size={18} color={colors.gold} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.hijri}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {hijri.day} {hijri.monthName.split(' ')[0]}
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Islamic Essentials Row (4x2 symmetry with zero tab clutter) */}
-        <View style={styles.quickStrip}>
-          <Pressable
-            onPress={() => router.push('/ramadan')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-              <Ionicons name="moon" size={18} color={colors.gold} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.ramadan}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {t.sahriIftar}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/names-of-allah')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="sparkles" size={18} color={colors.primary} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.names99}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {t.asmaHusna}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/zakat')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-              <Ionicons name="calculator" size={18} color={colors.gold} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.zakat}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {t.calculator}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/khatam')}
-            style={[
-              styles.quickCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="ribbon" size={18} color={colors.primary} />
-            </View>
-            <Text style={[styles.quickLabel, { color: colors.text }]}>{t.khatam}</Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]}>
-              {t.plan30Day}
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Clean 2-Card Strip: 40 Sahih Hadith & Umrah/Hajj Guide */}
-        <View style={styles.featureStripRow}>
-          <Pressable
-            onPress={() => router.push('/hadith')}
-            style={({ pressed }) => [
-              styles.featureStripCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-              pressed && { opacity: 0.85 },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="library-outline" size={18} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
-                {t.hadith40}
-              </Text>
-              <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
-                {t.hadith40Sub}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/hajj-umrah')}
-            style={({ pressed }) => [
-              styles.featureStripCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-              pressed && { opacity: 0.85 },
-            ]}>
-            <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-              <MaterialCommunityIcons name="cube-outline" size={19} color={colors.gold} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
-                {t.umrahHajj}
-              </Text>
-              <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
-                {t.umrahHajjSub}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
-          </Pressable>
-        </View>
-
-        {/* Compact Single-Row Banner: Quran Learning Academy */}
-        <Pressable
-          onPress={() => router.push('/quran-learn')}
-          accessibilityRole="button"
-          accessibilityLabel="Open Learn Quran Noorani Qaida and Tajweed"
-          style={({ pressed }) => [
-            styles.learnBannerCard,
-            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-            pressed && { opacity: 0.85 },
-          ]}>
-          <View style={[styles.quickIcon, { backgroundColor: colors.goldSoft }]}>
-            <Ionicons name="school-outline" size={19} color={colors.gold} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.featureStripTitle, { color: colors.text }]} numberOfLines={1}>
-              {t.learnQuranTitle}
-            </Text>
-            <Text style={[styles.quickSub, { color: colors.textMuted }]} numberOfLines={1}>
-              {t.learnQuranSub}
-            </Text>
-          </View>
-          <View style={[styles.learnBadgePill, { backgroundColor: colors.primarySoft }]}>
-            <Text style={[styles.learnBadgeText, { color: colors.primary }]}>7</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={15} color={colors.gold} />
-        </Pressable>
-
-        {/* Daily 5 Prayers Schedule */}
-        <View style={styles.sectionHeader}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>
-              {t.todaysPrayerTimes}
-            </Text>
-            <Pressable
-              onPress={() =>
-                router.push({ pathname: '/(tabs)/tools', params: { tab: 'calendar' } })
-              }
-              style={[styles.todayBadge, { backgroundColor: colors.primarySoft, borderColor: colors.border }]}>
-              <Text style={[styles.todayBadgeText, { color: colors.primary }]}>
-                {todaySummary.completed}/5 • {todaySummary.totalRakats}R
-              </Text>
-            </Pressable>
-          </View>
-          <Text style={[styles.methodChip, { color: colors.textMuted }]}>
-            {settings.calculationMethod} • {settings.madhab === 'hanafi' ? 'Hanafi' : 'Shafi‘i'}
-          </Text>
-        </View>
-
+        {/* Reorderable Home Sections */}
         <View
-          style={[
-            styles.scheduleCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          {daily.schedule.map((item, idx) => {
-            const fardKey = item.isFard ? (item.key as FardPrayerName) : null;
-            const alertMode = fardKey ? settings.prayerAlerts[fardKey] : null;
-            const alertMeta = alertMode ? getAlertMeta(alertMode) : null;
-            const logEntry = fardKey ? getEntry(todayKey, fardKey) : undefined;
-            const logStatus: PrayerLogStatus = logEntry?.status ?? 'unmarked';
-            const isHighlighted = item.isNext;
+          style={styles.sectionsContainer}
+          {...(Platform.OS !== 'web' && homeArrangeMode ? sectionsPanResponder.panHandlers : {})}
+          onTouchMove={(e) => {
+            const hold = holdInfoRef.current;
+            if (hold && hold.source === 'native') {
+              const { pageX, pageY } = e.nativeEvent;
+              if (Math.hypot(pageX - hold.startX, pageY - hold.startY) > HOLD_MOVE_CANCEL_PX) {
+                cancelHoldTimer();
+              }
+            }
+          }}
+          onTouchEnd={() => {
+            if (holdInfoRef.current?.source === 'native') cancelHoldTimer();
+            if (!draggingQuickCardId) quickTouchIdRef.current = null;
+            if (!draggingSectionId) sectionTouchIdRef.current = null;
+            if (skipNextPressRef.current) {
+              setTimeout(() => {
+                skipNextPressRef.current = false;
+              }, 220);
+            }
+          }}
+          onTouchCancel={() => {
+            if (holdInfoRef.current?.source === 'native') cancelHoldTimer();
+            quickTouchIdRef.current = null;
+            sectionTouchIdRef.current = null;
+          }}>
+          {visibleSectionIds.map((sectionId, vIdx) => {
+            const label = getSectionLabel(sectionId, isBnOnly);
+            const isPicked = pickedSectionId === sectionId;
+            const isDragging = draggingSectionId === sectionId;
+            const isHover = hoverSectionId === sectionId;
+            const hasActiveQuickDrag =
+              sectionId === 'quick_tools' && Boolean(draggingQuickCardId);
+            const webSectionMouseProps =
+              Platform.OS === 'web'
+                ? ({
+                    onMouseDown: (e: unknown) => handleWebSectionMouseDown(sectionId, label, e),
+                  } as Record<string, unknown>)
+                : {};
 
             return (
-              <Pressable
-                key={item.key}
-                disabled={!item.isFard}
-                onPress={() => {
-                  if (fardKey) {
-                    setSelectedPrayer({ key: fardKey, calculatedTime: item.calculatedTime });
+              <View
+                key={sectionId}
+                {...webSectionMouseProps}
+                onLayout={(e) => {
+                  const { y, height } = e.nativeEvent.layout;
+                  sectionRectsRef.current[sectionId] = { y, height };
+                }}
+                onTouchStart={(e) => {
+                  if (ctrlPressedRef.current || quickTouchIdRef.current) return;
+                  if (homeArrangeMode) {
+                    sectionTouchIdRef.current = sectionId;
+                  } else {
+                    const { pageX, pageY } = e.nativeEvent;
+                    sectionTouchIdRef.current = sectionId;
+                    startHoldTimer('section', sectionId, label, pageX, pageY, 'native');
                   }
                 }}
-                style={({ pressed }) => [
-                  styles.prayerRow,
-                  idx < daily.schedule.length - 1 && {
-                    borderBottomWidth: 1,
-                    borderBottomColor: colors.borderSubtle,
+                style={[
+                  homeArrangeMode && styles.sectionArrangeWrap,
+                  homeArrangeMode && {
+                    backgroundColor: isHover
+                      ? colors.goldSoft
+                      : isPicked
+                      ? colors.primarySoft
+                      : colors.surfaceElevated,
+                    borderColor: colors.gold,
+                    borderWidth: isHover || isPicked || isDragging ? 2 : 1.2,
                   },
-                  isHighlighted && {
-                    backgroundColor: colors.primarySoft,
+                  {
+                    zIndex: hasActiveQuickDrag ? 80 : isDragging ? 50 : 1,
+                    opacity: isDragging ? 0.94 : 1,
                   },
-                  pressed && item.isFard && { opacity: 0.85 },
+                  Platform.OS === 'web' && (homeArrangeMode || holdProgress)
+                    ? ({ userSelect: 'none' } as object)
+                    : null,
+                  isDragging
+                    ? {
+                        transform: [{ translateY: sectionDragOffsetY }, { scale: 1.01 }],
+                        shadowColor: '#000',
+                        shadowOpacity: 0.22,
+                        shadowRadius: 12,
+                        shadowOffset: { width: 0, height: 6 },
+                        elevation: 10,
+                      }
+                    : null,
                 ]}>
-                <View style={styles.prayerLeft}>
-                  {fardKey ? (
+                {homeArrangeMode ? (
+                  <View style={styles.sectionArrangeHeader}>
                     <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        if (Platform.OS !== 'web') {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        }
-                        cyclePrayerLog(todayKey, fardKey);
-                      }}
-                      hitSlop={8}
-                      accessibilityLabel={`Mark ${item.label} status`}
+                      onPress={() => handleSectionHeaderPress(sectionId)}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isPicked
+                          ? `Selected ${label}, tap another section to move`
+                          : `Select ${label} section to move`
+                      }
                       style={[
-                        styles.checkCircle,
-                        {
-                          backgroundColor:
-                            logStatus === 'prayed'
-                              ? colors.success
-                              : logStatus === 'qaza'
-                              ? colors.gold
-                              : logStatus === 'missed'
-                              ? colors.danger
-                              : 'transparent',
-                          borderColor:
-                            logStatus === 'prayed'
-                              ? colors.success
-                              : logStatus === 'qaza'
-                              ? colors.gold
-                              : logStatus === 'missed'
-                              ? colors.danger
-                              : colors.border,
-                        },
+                        styles.sectionGripBtn,
+                        Platform.OS === 'web'
+                          ? ({ cursor: isDragging ? 'grabbing' : 'grab' } as object)
+                          : null,
                       ]}>
-                      {logStatus === 'prayed' ? (
-                        <Ionicons name="checkmark" size={14} color="#FAF6EE" />
-                      ) : logStatus === 'qaza' ? (
-                        <Ionicons name="refresh" size={13} color="#042C22" />
-                      ) : logStatus === 'missed' ? (
-                        <Ionicons name="close" size={14} color="#FAF6EE" />
-                      ) : null}
-                    </Pressable>
-                  ) : (
-                    <View
-                      style={[
-                        styles.prayerIconBox,
-                        { backgroundColor: colors.surfaceElevated },
-                      ]}>
-                      <Ionicons
-                        name={getPrayerIcon(item.key)}
-                        size={16}
-                        color={colors.textSecondary}
-                      />
-                    </View>
-                  )}
-
-                  <View>
-                    <View style={styles.prayerNameLine}>
+                      <Ionicons name="reorder-three" size={18} color={colors.gold} />
                       <Text
                         style={[
-                          styles.prayerName,
+                          styles.sectionArrangeTitle,
                           {
-                            color: isHighlighted ? colors.primary : colors.text,
-                            opacity: item.isPassed && !item.isCurrent ? 0.65 : 1,
+                            color: colors.text,
+                            fontFamily: isBnOnly ? Fonts.banglaSemiBold : Fonts.bold,
+                          },
+                        ]}
+                        numberOfLines={1}>
+                        {label}
+                      </Text>
+                    </Pressable>
+
+                    <View
+                      {...webCtrlProps}
+                      onTouchStart={() => {
+                        ctrlPressedRef.current = true;
+                      }}
+                      onTouchEnd={() => {
+                        setTimeout(() => {
+                          ctrlPressedRef.current = false;
+                        }, 60);
+                      }}
+                      style={styles.sectionCtrlGroup}>
+                      <Pressable
+                        onPress={() => moveHomeSection(vIdx, 'first')}
+                        disabled={vIdx === 0}
+                        accessibilityLabel={`Move ${label} to first`}
+                        style={[
+                          styles.sectionFirstBtn,
+                          {
+                            backgroundColor: vIdx === 0 ? colors.surface : colors.goldSoft,
+                            opacity: vIdx === 0 ? 0.4 : 1,
                           },
                         ]}>
-                        {item.label}
-                      </Text>
-                      <Text
+                        <Text
+                          style={{
+                            fontFamily: Fonts.bold,
+                            fontSize: 10,
+                            color: vIdx === 0 ? colors.textMuted : colors.gold,
+                          }}>
+                          1st
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => moveHomeSection(vIdx, 'up')}
+                        disabled={vIdx === 0}
+                        accessibilityLabel={`Move ${label} up`}
                         style={[
-                          styles.prayerArabicSmall,
-                          { color: colors.textMuted },
+                          styles.sectionArrowBtn,
+                          { backgroundColor: colors.surface, opacity: vIdx === 0 ? 0.35 : 1 },
                         ]}>
-                        {item.arabicLabel}
-                      </Text>
-                      {isHighlighted ? (
-                        <View
-                          style={[
-                            styles.nextBadge,
-                            { backgroundColor: colors.gold },
-                          ]}>
-                          <Text style={styles.nextBadgeText}>NEXT</Text>
-                        </View>
-                      ) : null}
+                        <Ionicons name="arrow-up" size={13} color={colors.text} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => moveHomeSection(vIdx, 'down')}
+                        disabled={vIdx === visibleSectionIds.length - 1}
+                        accessibilityLabel={`Move ${label} down`}
+                        style={[
+                          styles.sectionArrowBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            opacity: vIdx === visibleSectionIds.length - 1 ? 0.35 : 1,
+                          },
+                        ]}>
+                        <Ionicons name="arrow-down" size={13} color={colors.text} />
+                      </Pressable>
                     </View>
-                    {!item.isFard ? (
-                      <Text style={[styles.sunriseNote, { color: colors.textMuted }]}>
-                        End of Fajr time
-                      </Text>
-                    ) : logEntry && logStatus !== 'unmarked' && logStatus !== 'missed' ? (
-                      <Text style={[styles.sunriseNote, { color: logStatus === 'qaza' ? colors.gold : colors.success }]}>
-                        {logStatus === 'qaza' ? 'Qaza' : 'Prayed'} • {logEntry.fardRakats + logEntry.sunnahRakats} Rakats
-                      </Text>
-                    ) : logStatus === 'missed' ? (
-                      <Text style={[styles.sunriseNote, { color: colors.danger }]}>
-                        Missed • Qaza pending
-                      </Text>
-                    ) : null}
                   </View>
-                </View>
+                ) : null}
 
-                <View style={styles.prayerRight}>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text
-                      style={[
-                        styles.prayerTime,
-                        {
-                          color: isHighlighted ? colors.primary : colors.text,
-                          opacity: item.isPassed && !item.isCurrent ? 0.65 : 1,
-                        },
-                      ]}>
-                      {formatPrayerTime(item.time)}
-                    </Text>
-                    {item.adjustmentTag ? (
-                      <Text style={[styles.customTagText, { color: colors.gold }]}>
-                        {item.adjustmentTag}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {item.isFard && alertMeta ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        cyclePrayerAlert(item.key as FardPrayerName);
-                      }}
-                      accessibilityLabel={`Toggle ${item.label} alert mode`}
-                      style={({ pressed }) => [
-                        styles.alertBtn,
-                        {
-                          backgroundColor:
-                            alertMode === 'adhan'
-                              ? colors.goldSoft
-                              : alertMode === 'vibrate'
-                              ? colors.surfaceElevated
-                              : 'transparent',
-                          borderColor:
-                            alertMode === 'adhan' ? colors.goldBorder : colors.border,
-                        },
-                        pressed && { opacity: 0.7 },
-                      ]}>
-                      <Ionicons
-                        name={alertMeta.icon}
-                        size={16}
-                        color={
-                          alertMode === 'adhan'
-                            ? colors.gold
-                            : alertMode === 'vibrate'
-                            ? colors.primary
-                            : colors.textMuted
-                        }
-                      />
-                    </Pressable>
-                  ) : (
-                    <View style={styles.alertPlaceholder} />
-                  )}
-                </View>
-              </Pressable>
+                {renderSectionContent(sectionId)}
+              </View>
             );
           })}
         </View>
-
-        <Text style={[styles.muezzinHint, { color: colors.textMuted }]}>
-          Tap any prayer to log Rakats or customize Adhan time • Tap ○ to quick-check
-        </Text>
-
-        {/* Salah Guide & Prophetic Sunnah Card */}
-        <View
-          style={[
-            styles.guideCard,
-            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-          ]}>
-          <View style={styles.guideHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.guideEyebrow, { color: colors.gold }]}>
-                {settings.translationLanguage === 'bn'
-                  ? 'নামাজ ও সুন্নাহ গাইড'
-                  : 'SALAH GUIDE & SUNNAH'}
-              </Text>
-              <Text style={[styles.guideTitle, { color: colors.text }]}>
-                {settings.translationLanguage === 'bn'
-                  ? 'নামাজের নিয়ম, বিশেষ সালাত ও নবীজীর ﷺ আমল'
-                  : 'Rules, Special Prayers & Prophet’s ﷺ Day'}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => router.push('/salah-guide')}
-              style={[styles.guideOpenBtn, { backgroundColor: colors.primary }]}>
-              <Ionicons name="arrow-forward" size={16} color="#F2D67B" />
-            </Pressable>
-          </View>
-
-          <View style={styles.guideGrid}>
-            {(
-              [
-                { key: 'rakats', labelEn: 'Rakat Chart', labelBn: 'রাকাত ছক', icon: 'grid-outline' },
-                { key: 'steps', labelEn: 'How to Pray', labelBn: 'নামাজের নিয়ম', icon: 'walk-outline' },
-                { key: 'special', labelEn: 'Eid / Janazah', labelBn: 'ঈদ / জানাযা', icon: 'star-outline' },
-                { key: 'sunnah', labelEn: 'Prophet ﷺ Day', labelBn: 'নবীজীর ﷺ আমল', icon: 'sunny-outline' },
-              ] as {
-                key: string;
-                labelEn: string;
-                labelBn: string;
-                icon: React.ComponentProps<typeof Ionicons>['name'];
-              }[]
-            ).map((item) => (
-              <Pressable
-                key={item.key}
-                onPress={() =>
-                  router.push({ pathname: '/salah-guide', params: { section: item.key } })
-                }
-                style={({ pressed }) => [
-                  styles.guideTile,
-                  {
-                    backgroundColor: colors.surfaceElevated,
-                    borderColor: colors.borderSubtle,
-                  },
-                  pressed && { opacity: 0.8 },
-                ]}>
-                <Ionicons name={item.icon} size={16} color={colors.primary} />
-                <Text
-                  style={[
-                    styles.guideTileText,
-                    {
-                      color: colors.text,
-                      fontFamily:
-                        settings.translationLanguage === 'bn'
-                          ? Fonts.banglaSemiBold
-                          : Fonts.semiBold,
-                    },
-                  ]}>
-                  {settings.translationLanguage === 'bn' ? item.labelBn : item.labelEn}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        {/* Daily Reflection Card */}
-        <View
-          style={[
-            styles.reflectionCard,
-            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-          ]}>
-          <View style={styles.reflectionTop}>
-            <View style={[styles.reflectionBadge, { backgroundColor: colors.goldSoft }]}>
-              <Ionicons name="sparkles" size={12} color={colors.gold} />
-              <Text style={[styles.reflectionBadgeText, { color: colors.gold }]}>
-                VERSE OF THE DAY
-              </Text>
-            </View>
-            <Text style={[styles.reflectionRef, { color: colors.textMuted }]}>
-              {dailyReflection.reference}
-            </Text>
-          </View>
-          <Text style={[styles.reflectionArabic, { color: colors.primary }]}>
-            {dailyReflection.arabic}
-          </Text>
-          {settings.translationLanguage === 'en' || settings.translationLanguage === 'both' ? (
-            <Text style={[styles.reflectionTranslation, { color: colors.textSecondary }]}>
-              “{dailyReflection.translation}”
-            </Text>
-          ) : null}
-          {settings.translationLanguage === 'bn' || settings.translationLanguage === 'both' ? (
-            <Text
-              style={[
-                styles.reflectionTranslation,
-                { color: colors.textSecondary, fontFamily: Fonts.bangla, lineHeight: 24 },
-              ]}>
-              “{dailyReflection.translationBn}”
-            </Text>
-          ) : null}
-        </View>
       </ScrollView>
+
+      {/* Floating 5-Second Hold Progress Pill */}
+      {holdProgress ? (
+        <View style={styles.holdPillContainer} pointerEvents="none">
+          <View style={styles.holdPillCard}>
+            <View style={styles.holdPillRow}>
+              <Ionicons name="hand-left-outline" size={14} color="#F2D67B" />
+              <Text style={styles.holdPillText} numberOfLines={1}>
+                {isBnOnly
+                  ? `কার্ড সরাতে ধরে রাখুন… ${toBanglaDigits(holdSecondsLeft)} সে.`
+                  : `Hold to arrange cards… ${holdSecondsLeft}s`}
+              </Text>
+            </View>
+            <View style={styles.holdProgressTrack}>
+              <View
+                style={[
+                  styles.holdProgressFill,
+                  { width: `${Math.max(4, holdFraction * 100)}%` },
+                ]}
+              />
+            </View>
+          </View>
+        </View>
+      ) : null}
 
       <LocationPickerModal
         visible={locationModalOpen}
@@ -942,6 +1988,12 @@ const styles = StyleSheet.create({
     color: 'rgba(250,246,238,0.75)',
     marginTop: 8,
   },
+  banglaDateText: {
+    fontFamily: Fonts.bangla,
+    fontSize: 12,
+    color: 'rgba(242, 214, 123, 0.9)',
+    marginTop: 2,
+  },
   heroMainRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -1036,22 +2088,159 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: Radii.pill,
   },
+  homeArrangeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+  },
+  sectionsContainer: {
+    gap: Spacing.lg,
+  },
+  sectionArrangeWrap: {
+    borderRadius: 20,
+    padding: 8,
+    gap: 8,
+  },
+  sectionArrangeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  sectionGripBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 2,
+  },
+  sectionArrangeTitle: {
+    fontSize: 12.5,
+  },
+  sectionCtrlGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  sectionFirstBtn: {
+    paddingHorizontal: 8,
+    height: 24,
+    borderRadius: Radii.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionArrowBtn: {
+    width: 26,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  holdPillContainer: {
+    position: 'absolute',
+    top: 10,
+    left: 16,
+    right: 16,
+    zIndex: 120,
+    alignItems: 'center',
+  },
+  holdPillCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#063B2C',
+    borderRadius: Radii.pill,
+    borderWidth: 1.2,
+    borderColor: 'rgba(229, 193, 88, 0.72)',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    gap: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
+  },
+  holdPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  holdPillText: {
+    fontFamily: Fonts.bold,
+    fontSize: 12,
+    color: '#FAF6EE',
+  },
+  holdProgressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  holdProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#E5C158',
+  },
+  quickArrangeBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  quickCtrlWrap: {
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 7,
+    width: '100%',
+  },
+  quickFirstBtn: {
+    paddingHorizontal: 10,
+    height: 18,
+    borderRadius: Radii.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickCtrlRow: {
+    flexDirection: 'row',
+    gap: 2,
+    justifyContent: 'center',
+  },
+  quickMiniBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   previewAdhanText: {
     fontFamily: Fonts.bold,
     fontSize: 12,
     color: '#043528',
   },
-  quickStrip: {
+  quickGrid: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
   quickCard: {
-    flex: 1,
+    width: '31.7%',
     alignItems: 'center',
     paddingVertical: 12,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     borderRadius: Radii.lg,
     borderWidth: 1,
+  },
+  quickCardInner: {
+    alignItems: 'center',
+    width: '100%',
   },
   quickIcon: {
     width: 38,

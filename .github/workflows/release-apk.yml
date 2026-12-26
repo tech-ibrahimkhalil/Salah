@@ -186,7 +186,7 @@ jobs:
               tagName: tag,
               version: pkg.version,
               releaseName: 'Salah ' + tag,
-              notes: 'Salah v1.4.0: Quran Learning Academy (কুরআন শিক্ষা) — Hybrid Noorani + Noor al-Bayan + Iqra 7-module offline course (New Learner & Quick Refresher tracks, 8 Shape Families + interactive Finger-Tracing Pad, Harakat with optional Noorani spelling, 16-word Color Word-Builder, Minimal-Pair Ear Trainer, 3-Color Tajweed & Waqf, Word-by-Word Prayer Surahs, 16-question Smart Quiz with Spaced Review) + Zero-Flicker Physical Book Page-Turn for Mushaf readers.',
+              notes: 'Salah v1.5.0: 126 Authentic Duas across 16 categories (all 40 Rabbana Duas, Jumuah & Salawat, Prophets\u2019 Duas), 2D Drag-and-Drop & 5-second Hold-to-Arrange on Home & Duas, Seamless Tapered Paper Page-Turn (forward & reverse, vibration OFF), Tajweed Colors, Offline Pronunciation (EN/BN) & Tilawat Sleep Timer, Morning & Evening Adhkar Counter, 6 Kalimas & Wudu/Ghusl/Tayammum Purity Guide, Official Bangla Date (বঙ্গাব্দ), Unified Exact-Count Quran Search, and Hijri Moon ±2d & Ramadan Home Toggle.',
               publishedAt: new Date().toISOString(),
               htmlUrl: 'https://github.com/' + repo + '/releases/tag/' + tag,
               apkUrl: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + apkName,
@@ -227,7 +227,15 @@ jobs:
             - **Adhan Alarm Scheduling**: Exact 7-day scheduling with all **4 Muezzin voices inbuilt offline** (Makkah, Madinah, Al-Aqsa, Mishary Alafasy).
             - **Permissions & Exact Alarm Check**: Settings card with 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
             - **3-in-1 Holy Quran (100% Offline)**: Complete **114 Surahs (6,236 ayahs)** inbuilt with Uthmani Arabic, **Indo-Pak script**, Sahih International English & Muhiuddin Khan Bangla; **604-page Hafezi 15-Line Mushaf** (offline); **604-page Madinah HD Mushaf** (online + 1-tap Para/Full offline download); **13 prayer Surahs inbuilt audio** + Offline Download Manager for all 114 Surahs.
-            - **What’s New in v1.4.0**:
+            - **What’s New in v1.5.0**:
+              - **126 Authentic Duas (16 Categories)**: Complete **40 Rabbana Duas**, **Jumu‘ah & Salawat**, **Prophets’ Duas**, and enriched daily categories in a unified reorderable card grid (`Search • Arrange • Favorites • My Duas`).
+              - **2D Drag-and-Drop & 5-Second Hold-to-Arrange**: Rearrange all 20 Duas Hub cards and Home sections/3×2 Quick Tools in any direction (drag, 2-tap move, or `1st / ← ↑ ↓ →` arrows) with a clean default Home UI (`5s` hold activates rearrange).
+              - **Seamless Tapered Paper Page-Turn (Zero Vibration)**: Fixed split-text seam & true mirrored forward/reverse book-leaf curl for both Hafezi 15L & Madinah Mushaf, with page-turn vibration turned off.
+              - **Surah Reader Upgrades**: 3-Color **Tajweed** toggle, offline **EN/বাংলা Pronunciation** (`Transliteration` with exact Muqatta‘at), and **Tilawat Sleep Timer** (`15m / 30m / 60m / End of Surah`).
+              - **Morning & Evening Adhkar Counter, 6 Kalimas & Purity Guide**: Dedicated **Wudu / Ghusl / Tayammum** tab in Salah Guide, **6 Kalimas** with audio, and guided Adhkar counter (zero vibration).
+              - **Official Bangla Date (`বঙ্গাব্দ`), Hijri Moon `±2d` & Ramadan Home Control**: Bangladesh Bangla Academy calendar weekday/date on Home, moon-sighting offset + Ayyam al-Beed + Ramadan tab inside Hijri Calendar, and `Auto | Show | Hide` Ramadan Home card setting.
+              - **Unified Exact-Count Quran Search**: Clean circular search icon beside `All (114)` with direct `surah:ayah` jump and exact full-Quran ayah match count (e.g. `AYAHS (264)`).
+            - **Previously in v1.4.0**:
               - **Quran Learning Academy (`কুরআন শিক্ষা`) — 100% Offline**: Research-backed Hybrid **Noorani + Noor al-Bayan + Iqra** 7-module course with **New Learner** & **Quick Refresher** tracks, **8 Shape Families + 4-form allographs + Makhraj + interactive SVG Finger-Tracing Pad**, **Harakat/Sukoon/Tashdeed** with optional Noorani spelling toggle, **16-word Color Word-Builder**, **Minimal-Pair Ear Trainer** (`س/ص/ث`, `ز/ذ/ظ/ض`, `ح/ه`, `ع/أ`, `ق/ك`, `ت/ط`), **3-Color Tajweed (Green Ghunnah, Blue Qalqalah, Amber Madd) & Waqf signs**, **Word-by-Word Prayer Surahs** (`Al-Fatiha`, `Al-Ikhlas`, `Al-Falaq`, `An-Nas`), and a **16-question Smart Quiz with Spaced Review** (`Review Missed`).
               - **Zero-Flicker Physical Book Page-Turn**: Eliminated post-turn shake/snap-back using synchronous `useLayoutEffect` swap, measured stage width, native-driver 60fps transitions, true forward/backward book-leaf animation, and silent adjacent Madinah page preloading.
             - **Previously in v1.3.0**:
@@ -241,7 +249,7 @@ jobs:
             - **64-bit (`arm64-v8a`) Optimized APK**: Built exclusively for modern 64-bit Android phones with R8 shrinking for a much smaller download size.
             - **Islamic Essentials (v1.2.0)**: **Ramadan & Fasting** (Sahri/Iftar countdown, Duas & 30-day log), **99 Names of Allah** (AR + EN + বাংলা + Audio), **Zakat Calculator** (BDT/USD/SAR), **Khatam Quran Planner**, **Share Emerald & Gold Cards**, **Nearby Masjid Finder**, **Daily Morning Reflection reminders**, and **Backup + Restore**.
             - **Live Web / iOS PWA**: https://tech-ibrahimkhalil.github.io/Salah/ (iPhone users: open in Safari and tap **Share → Add to Home Screen**).
-            - **Duas & Azkar**: 33 curated Duas across 8 categories with transliteration, English/Bangla translation, favorites, repeat counter, and spoken audio.
+            - **Duas & Azkar**: 126 curated Duas across 16 categories with transliteration, English/Bangla translation, favorites, repeat counter, and spoken audio.
             - **Illustrated Salah Guide & Prophetic Routine**: Daily Rakat chart, 13-step walkthrough with SVG postures, special prayers (Jumu'ah, Eid, Janazah, Istisqa, Eclipse, Istikhara, and more), and 24-hour Prophetic timeline.
             - **3D Qibla Compass, 3D Tasbih & Salah Tracker**: Live Qibla bearing/distance, 33-pearl Tasbih counter, calendar prayer logger, Qaza tracker, and Weekly/Monthly/Yearly analytics.
             - **In-App GitHub Auto-Update**: Checks GitHub Releases and installs updates smoothly inside the app.

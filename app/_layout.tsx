@@ -158,6 +158,20 @@ function AppShell() {
             animation: 'slide_from_right',
           }}
         />
+        <Stack.Screen
+          name="adhkar"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
+        <Stack.Screen
+          name="kalimas"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
       </Stack>
       <AdhanOverlayModal />

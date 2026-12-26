@@ -32,7 +32,13 @@ import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranServic
 import { exportUserDataBackup, importUserDataBackup } from '@/src/services/updateService';
 import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
-import type { FardPrayerName, PrayerAlertMode, ThemeMode, TranslationLanguage } from '@/src/types';
+import type {
+  FardPrayerName,
+  PrayerAlertMode,
+  RamadanHomeMode,
+  ThemeMode,
+  TranslationLanguage,
+} from '@/src/types';
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useAppTheme();
@@ -51,6 +57,7 @@ export default function SettingsScreen() {
     setDailyReflectionReminder,
     setAppLanguage,
     setReadingTheme,
+    setRamadanHomeMode,
     setPreAdhanMinutes,
     setJumuahKahfReminder,
     setStickyPrayerBar,
@@ -197,7 +204,11 @@ export default function SettingsScreen() {
             </View>
           </View>
 
-          <View style={styles.alertRow}>
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={[styles.rowTitle, { color: colors.text }]}>
                 {t.readingThemeTitle}
@@ -230,6 +241,62 @@ export default function SettingsScreen() {
                         color: active ? '#FAF6EE' : colors.textSecondary,
                       }}>
                       {rt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.alertRow}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {t.ramadanHomeTitle}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {(() => {
+                  const m = settings.ramadanHomeMode ?? 'show';
+                  const isBn = (settings.appLanguage ?? 'en') === 'bn';
+                  if (m === 'auto') {
+                    return isBn
+                      ? 'রমজান মাসে অটো চালু হবে (অন্য সময়ে লুকানো)'
+                      : 'Auto-shows during Ramadan, hidden otherwise';
+                  }
+                  if (m === 'hide') {
+                    return isBn
+                      ? 'হোম পেজে লুকানো থাকবে (রমজানেও)'
+                      : 'Hidden on Home (even during Ramadan)';
+                  }
+                  return t.ramadanHomeSub;
+                })()}
+              </Text>
+            </View>
+            <View style={[styles.modeSeg, { backgroundColor: colors.surfaceElevated }]}>
+              {(
+                [
+                  { key: 'auto', label: t.modeAuto },
+                  { key: 'show', label: t.modeShow },
+                  { key: 'hide', label: t.modeHide },
+                ] as { key: RamadanHomeMode; label: string }[]
+              ).map((opt) => {
+                const active = (settings.ramadanHomeMode ?? 'show') === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setRamadanHomeMode(opt.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Ramadan card on Home: ${opt.label}`}
+                    style={[
+                      styles.modeBtn,
+                      active && { backgroundColor: colors.primary },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.semiBold,
+                        fontSize: 10.5,
+                        color: active ? '#FAF6EE' : colors.textSecondary,
+                      }}>
+                      {opt.label}
                     </Text>
                   </Pressable>
                 );

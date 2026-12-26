@@ -1,17 +1,37 @@
+import { EXTRA_DUAS } from '@/src/data/extraDuas';
+import { MORE_DUAS } from '@/src/data/moreDuas';
 import type { DuaCategory, DuaItem, TasbihPreset } from '@/src/types';
 
-export const DUA_CATEGORIES: DuaCategory[] = [
-  'Morning & Evening',
-  'Salah & After Prayer',
-  'Masjid & Wudu',
-  'Sleep & Waking',
-  'Food & Drink',
-  'Travel & Protection',
-  'Distress & Forgiveness',
-  'Family & Guidance',
+export interface DuaCategoryMeta {
+  category: DuaCategory;
+  titleEn: string;
+  titleBn: string;
+  icon: string;
+  accent: 'primary' | 'gold';
+}
+
+export const DUA_CATEGORY_META: DuaCategoryMeta[] = [
+  { category: 'Rabbana Duas', titleEn: 'Rabbana Duas', titleBn: 'রব্বানা দোয়া', icon: 'book-outline', accent: 'gold' },
+  { category: 'Morning & Evening', titleEn: 'Morning & Eve', titleBn: 'সকাল ও সন্ধ্যা', icon: 'sunny-outline', accent: 'primary' },
+  { category: 'Health & Shifa', titleEn: 'Health & Shifa', titleBn: 'সুস্থতা ও শিফা', icon: 'medkit-outline', accent: 'gold' },
+  { category: 'Rizq & Debt', titleEn: 'Rizq & Debt', titleBn: 'রিজিক ও ঋণমুক্তি', icon: 'wallet-outline', accent: 'primary' },
+  { category: 'Daily Life', titleEn: 'Daily Life', titleBn: 'দৈনন্দিন দোয়া', icon: 'home-outline', accent: 'primary' },
+  { category: 'Istikhara & Exam', titleEn: 'Istikhara & Exam', titleBn: 'ইস্তিখারা ও পরীক্ষা', icon: 'compass-outline', accent: 'gold' },
+  { category: 'Salah & After Prayer', titleEn: 'Salah & Adhan', titleBn: 'নামাজ ও আজান', icon: 'time-outline', accent: 'primary' },
+  { category: 'Masjid & Wudu', titleEn: 'Masjid & Wudu', titleBn: 'মসজিদ ও অযু', icon: 'water-outline', accent: 'gold' },
+  { category: 'Sleep & Waking', titleEn: 'Sleep & Waking', titleBn: 'ঘুম ও জাগরণ', icon: 'moon-outline', accent: 'primary' },
+  { category: 'Food & Drink', titleEn: 'Food & Drink', titleBn: 'খাবার ও পানীয়', icon: 'restaurant-outline', accent: 'gold' },
+  { category: 'Travel & Protection', titleEn: 'Travel & Safety', titleBn: 'সফর ও সুরক্ষা', icon: 'airplane-outline', accent: 'primary' },
+  { category: 'Distress & Forgiveness', titleEn: 'Forgiveness', titleBn: 'ক্ষমা ও প্রশান্তি', icon: 'heart-outline', accent: 'gold' },
+  { category: 'Family & Guidance', titleEn: 'Family & Kids', titleBn: 'পরিবার ও হেদায়াত', icon: 'people-outline', accent: 'primary' },
+  { category: 'Graveyard & Grief', titleEn: 'Grave & Grief', titleBn: 'কবর ও বিপদ', icon: 'leaf-outline', accent: 'gold' },
+  { category: 'Jumu‘ah & Salawat', titleEn: 'Jumu‘ah & Durood', titleBn: 'জুম্মা ও দরূদ', icon: 'sparkles-outline', accent: 'primary' },
+  { category: 'Prophets’ Duas', titleEn: 'Prophets’ Duas', titleBn: 'নবীদের দোয়া', icon: 'star-outline', accent: 'gold' },
 ];
 
-export const DUAS: DuaItem[] = [
+export const DUA_CATEGORIES: DuaCategory[] = DUA_CATEGORY_META.map((m) => m.category);
+
+const BASE_DUAS: DuaItem[] = [
   // Morning & Evening
   {
     id: 'me-1',
@@ -521,6 +541,8 @@ export const DUAS: DuaItem[] = [
     recommendedCount: 3,
   },
 ];
+
+export const DUAS: DuaItem[] = [...BASE_DUAS, ...EXTRA_DUAS, ...MORE_DUAS];
 
 export const TASBIH_PRESETS: TasbihPreset[] = [
   {

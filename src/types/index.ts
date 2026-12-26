@@ -36,6 +36,10 @@ export type PreAdhanMinutes = 0 | 10 | 15;
 
 export type AyahRepeatCount = 1 | 3 | 5 | 0; // 0 = infinite loop
 
+export type RamadanHomeMode = 'auto' | 'show' | 'hide';
+
+export type SleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'end_of_surah';
+
 export interface CustomDuaItem {
   id: string;
   title: string;
@@ -152,6 +156,13 @@ export interface AppSettings {
   ayahNotes: Record<string, string>;
   customDuas: CustomDuaItem[];
   favoriteHadiths: number[];
+  showTajweedColors?: boolean;
+  showTransliteration?: boolean;
+  hijriOffsetDays?: number;
+  ramadanHomeMode?: RamadanHomeMode;
+  duaCardOrder?: string[];
+  homeQuickCardOrder?: string[];
+  homeSectionOrder?: string[];
 }
 
 export interface SurahMeta {
@@ -193,7 +204,15 @@ export type DuaCategory =
   | 'Food & Drink'
   | 'Travel & Protection'
   | 'Distress & Forgiveness'
-  | 'Family & Guidance';
+  | 'Family & Guidance'
+  | 'Rabbana Duas'
+  | 'Health & Shifa'
+  | 'Rizq & Debt'
+  | 'Daily Life'
+  | 'Istikhara & Exam'
+  | 'Graveyard & Grief'
+  | 'Jumu‘ah & Salawat'
+  | 'Prophets’ Duas';
 
 export interface DuaItem {
   id: string;

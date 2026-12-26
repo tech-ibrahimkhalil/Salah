@@ -19,6 +19,7 @@ import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { PROPHETIC_ROUTINE } from '@/src/data/propheticRoutine';
+import { PURITY_GUIDE } from '@/src/data/purityGuide';
 import {
   FORBIDDEN_TIMES,
   PRE_SALAH_RULES,
@@ -35,7 +36,7 @@ import {
 } from '@/src/services/speechService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 
-type GuideSection = 'rakats' | 'steps' | 'special' | 'sunnah';
+type GuideSection = 'purity' | 'rakats' | 'steps' | 'special' | 'sunnah';
 
 export default function SalahGuideScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
@@ -48,16 +49,21 @@ export default function SalahGuideScreen() {
   const showBn = lang === 'bn' || lang === 'both';
 
   const [activeSection, setActiveSection] = useState<GuideSection>(
-    section === 'steps' || section === 'special' || section === 'sunnah'
+    section === 'purity' ||
+      section === 'steps' ||
+      section === 'special' ||
+      section === 'sunnah'
       ? section
       : 'rakats'
   );
+  const [selectedPurityId, setSelectedPurityId] = useState<'wudu' | 'ghusl' | 'tayammum'>('wudu');
   const [selectedRakatId, setSelectedRakatId] = useState(RAKAT_WALKTHROUGHS[0].id);
   const [expandedSpecialId, setExpandedSpecialId] = useState<string>('jumuah');
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
 
   useEffect(() => {
     if (
+      section === 'purity' ||
       section === 'rakats' ||
       section === 'steps' ||
       section === 'special' ||
@@ -125,58 +131,261 @@ export default function SalahGuideScreen() {
         <LanguageTogglePill compact />
       </View>
 
-      {/* 4-Tab Section Bar */}
+      {/* 5-Tab Horizontal Scrollable Section Bar */}
       <View
         style={[
-          styles.sectionBar,
-          { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle },
+          { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle, borderBottomWidth: 1 },
         ]}>
-        {(
-          [
-            { key: 'rakats', labelEn: 'Rakats', labelBn: 'রাকাত', icon: 'grid-outline' },
-            { key: 'steps', labelEn: 'How to Pray', labelBn: 'নিয়ম', icon: 'walk-outline' },
-            { key: 'special', labelEn: 'Special', labelBn: 'বিশেষ', icon: 'star-outline' },
-            { key: 'sunnah', labelEn: 'Prophet ﷺ', labelBn: 'নবীজী ﷺ', icon: 'sunny-outline' },
-          ] as {
-            key: GuideSection;
-            labelEn: string;
-            labelBn: string;
-            icon: React.ComponentProps<typeof Ionicons>['name'];
-          }[]
-        ).map((tab) => {
-          const active = activeSection === tab.key;
-          return (
-            <Pressable
-              key={tab.key}
-              onPress={() => setActiveSection(tab.key)}
-              style={[
-                styles.secTab,
-                active && { backgroundColor: colors.primary },
-              ]}>
-              <Ionicons
-                name={tab.icon}
-                size={14}
-                color={active ? '#F2D67B' : colors.textMuted}
-              />
-              <Text
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 8, gap: 6 }}>
+          {(
+            [
+              { key: 'purity', labelEn: 'Purity', labelBn: 'অযু-গোসল', icon: 'water-outline' },
+              { key: 'rakats', labelEn: 'Rakats', labelBn: 'রাকাত', icon: 'grid-outline' },
+              { key: 'steps', labelEn: 'How to Pray', labelBn: 'নিয়ম', icon: 'walk-outline' },
+              { key: 'special', labelEn: 'Special', labelBn: 'বিশেষ', icon: 'star-outline' },
+              { key: 'sunnah', labelEn: 'Prophet ﷺ', labelBn: 'নবীজী ﷺ', icon: 'sunny-outline' },
+            ] as {
+              key: GuideSection;
+              labelEn: string;
+              labelBn: string;
+              icon: React.ComponentProps<typeof Ionicons>['name'];
+            }[]
+          ).map((tab) => {
+            const active = activeSection === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => setActiveSection(tab.key)}
                 style={[
-                  styles.secTabText,
-                  {
-                    color: active ? '#FAF6EE' : colors.textSecondary,
-                    fontFamily:
-                      showBn && !showEn ? Fonts.banglaSemiBold : Fonts.semiBold,
-                  },
+                  styles.secTab,
+                  active && { backgroundColor: colors.primary },
                 ]}>
-                {showBn && !showEn ? tab.labelBn : tab.labelEn}
-              </Text>
-            </Pressable>
-          );
-        })}
+                <Ionicons
+                  name={tab.icon}
+                  size={13}
+                  color={active ? '#F2D67B' : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.secTabText,
+                    {
+                      color: active ? '#FAF6EE' : colors.textSecondary,
+                      fontFamily:
+                        showBn && !showEn ? Fonts.banglaSemiBold : Fonts.semiBold,
+                    },
+                  ]}>
+                  {showBn && !showEn ? tab.labelBn : tab.labelEn}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
+        {/* ================= PURITY TAB (WUDU / GHUSL / TAYAMMUM) ================= */}
+        {activeSection === 'purity' ? (() => {
+          const purity =
+            PURITY_GUIDE.find((p) => p.id === selectedPurityId) ?? PURITY_GUIDE[0];
+          return (
+            <View style={styles.stack}>
+              <LinearGradient
+                colors={colors.heroGradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.introBanner}>
+                <IslamicPattern color="#F2D67B" opacity={0.1} size={48} />
+                <Text style={styles.bannerEyebrow}>
+                  {showBn && !showEn ? 'পবিত্রতা গাইড' : 'TAHARAH & PURIFICATION'}
+                </Text>
+                <Text
+                  style={[
+                    styles.bannerTitle,
+                    showBn && !showEn && { fontFamily: Fonts.banglaBold },
+                  ]}>
+                  {showBn && !showEn ? purity.titleBn : purity.titleEn}
+                </Text>
+                <Text style={styles.bannerSub}>
+                  {showBn && !showEn ? purity.summaryBn : purity.summaryEn}
+                </Text>
+              </LinearGradient>
+
+              {/* 3 Sub-Pills: Wudu | Ghusl | Tayammum */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {PURITY_GUIDE.map((item) => {
+                  const active = item.id === selectedPurityId;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => setSelectedPurityId(item.id)}
+                      style={[
+                        {
+                          flex: 1,
+                          paddingVertical: 10,
+                          borderRadius: Radii.lg,
+                          borderWidth: 1,
+                          alignItems: 'center',
+                          backgroundColor: active ? colors.primary : colors.surface,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}>
+                      <Text
+                        style={{
+                          fontFamily: showBn && !showEn ? Fonts.banglaSemiBold : Fonts.semiBold,
+                          fontSize: 12.5,
+                          color: active ? '#FAF6EE' : colors.textSecondary,
+                        }}>
+                        {showBn && !showEn
+                          ? item.id === 'wudu'
+                            ? 'অযু'
+                            : item.id === 'ghusl'
+                            ? 'গোসল'
+                            : 'তায়াম্মুম'
+                          : item.id === 'wudu'
+                          ? 'Wudu'
+                          : item.id === 'ghusl'
+                          ? 'Ghusl'
+                          : 'Tayammum'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Fard Summary Card */}
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder },
+                ]}>
+                <Text style={[styles.cardTitle, { color: colors.gold, marginBottom: 6 }]}>
+                  {showBn && !showEn ? purity.fardTitleBn : purity.fardTitleEn}
+                </Text>
+                {(showBn && !showEn ? purity.fardItemsBn : purity.fardItemsEn).map((line, i) => (
+                  <Text
+                    key={i}
+                    style={[
+                      showBn && !showEn ? styles.bodyBn : styles.bodyEn,
+                      { color: colors.text, marginBottom: 4 },
+                    ]}>
+                    {i + 1}. {line}
+                  </Text>
+                ))}
+              </View>
+
+              {/* Step-by-Step Cards */}
+              {purity.steps.map((st) => {
+                const speechKey = `purity-${purity.id}-${st.step}`;
+                const speaking = activeSpeechId === speechKey;
+                return (
+                  <View
+                    key={st.step}
+                    style={[
+                      styles.card,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: 14,
+                          backgroundColor: colors.primarySoft,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}>
+                        <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: colors.primary }}>
+                          {st.step}
+                        </Text>
+                      </View>
+                      <Text style={[styles.cardTitle, { color: colors.text, flex: 1 }]}>
+                        {showBn && !showEn ? st.titleBn : st.titleEn}
+                      </Text>
+                    </View>
+                    {showEn ? (
+                      <Text style={[styles.bodyEn, { color: colors.textSecondary, marginTop: 6 }]}>
+                        {st.detailEn}
+                      </Text>
+                    ) : null}
+                    {showBn ? (
+                      <Text style={[styles.bodyBn, { color: colors.textSecondary, marginTop: 4 }]}>
+                        {st.detailBn}
+                      </Text>
+                    ) : null}
+
+                    {st.dua ? (
+                      <View
+                        style={[
+                          styles.duaHighlightBox,
+                          { backgroundColor: colors.primarySoft, borderColor: colors.border },
+                        ]}>
+                        <View style={styles.duaHighlightTop}>
+                          <Text style={[styles.itemTitleEn, { color: colors.primary, flex: 1 }]}>
+                            {showBn && !showEn ? 'দুআ' : 'Dua'}
+                          </Text>
+                          <Pressable
+                            onPress={() => handleListen(speechKey, st.dua!.arabic, 'ar-SA')}
+                            style={[styles.listenBtn, { backgroundColor: colors.primary }]}>
+                            <Ionicons
+                              name={speaking ? 'stop' : 'volume-high'}
+                              size={13}
+                              color="#FAF6EE"
+                            />
+                            <Text style={styles.listenBtnText}>
+                              {speaking ? 'Stop' : 'Audio'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                        <Text style={[styles.arabicBlock, { color: colors.primary }]}>
+                          {st.dua.arabic}
+                        </Text>
+                        {showEn ? (
+                          <Text style={[styles.bodyEn, { color: colors.text }]}>
+                            {st.dua.transliterationEn} — {st.dua.translationEn}
+                          </Text>
+                        ) : null}
+                        {showBn ? (
+                          <Text style={[styles.bodyBn, { color: colors.text }]}>
+                            {st.dua.transliterationBn} — {st.dua.translationBn}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+
+              {/* Extra Nullifiers Card (Wudu) */}
+              {purity.extraTitleEn && purity.extraItemsEn && purity.extraItemsBn ? (
+                <View
+                  style={[
+                    styles.card,
+                    { backgroundColor: colors.surface, borderColor: colors.danger },
+                  ]}>
+                  <Text style={[styles.cardTitle, { color: colors.danger, marginBottom: 6 }]}>
+                    {showBn && !showEn ? purity.extraTitleBn : purity.extraTitleEn}
+                  </Text>
+                  {(showBn && !showEn ? purity.extraItemsBn : purity.extraItemsEn).map((line, i) => (
+                    <Text
+                      key={i}
+                      style={[
+                        showBn && !showEn ? styles.bodyBn : styles.bodyEn,
+                        { color: colors.textSecondary, marginBottom: 4 },
+                      ]}>
+                      • {line}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          );
+        })() : null}
+
         {/* ================= RAKATS TAB ================= */}
         {activeSection === 'rakats' ? (
           <View style={styles.stack}>
@@ -1077,16 +1286,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   secTab: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 5,
+    paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: Radii.pill,
   },
   secTabText: {
-    fontSize: 11,
+    fontSize: 11.5,
   },
   scrollContent: {
     padding: Spacing.lg,

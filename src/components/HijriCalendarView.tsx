@@ -3,10 +3,14 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 
+import { RamadanPanel } from '@/src/components/RamadanPanel';
 import { useSalahLog } from '@/src/context/SalahLogContext';
+import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
+import { useAppStrings } from '@/src/i18n/translations';
 import {
   buildHijriMonthGrid,
+  getAyyamAlBeedForGrid,
   getHijriDate,
   getUpcomingIslamicEvents,
 } from '@/src/services/hijriService';
@@ -27,10 +31,12 @@ import type { FardPrayerName, PrayerLogStatus } from '@/src/types';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-type CalendarSubView = 'log' | 'overview';
+type CalendarSubView = 'log' | 'overview' | 'ramadan';
 
 export function HijriCalendarView() {
   const { colors } = useAppTheme();
+  const { settings, setHijriOffsetDays } = useSettings();
+  const { t, isBn } = useAppStrings();
   const {
     logs,
     getDayLog,
@@ -39,17 +45,29 @@ export function HijriCalendarView() {
     pendingQazaList,
   } = useSalahLog();
 
+  const hijriOffsetDays = settings.hijriOffsetDays ?? 0;
+
   const [subView, setSubView] = useState<CalendarSubView>('log');
   const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(() => formatDateKey(new Date()));
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>('weekly');
   const [editingExtraPrayer, setEditingExtraPrayer] = useState<FardPrayerName | null>(null);
 
-  const grid = useMemo(() => buildHijriMonthGrid(anchorDate), [anchorDate]);
-  const events = useMemo(() => getUpcomingIslamicEvents(new Date()), []);
+  const grid = useMemo(
+    () => buildHijriMonthGrid(anchorDate, hijriOffsetDays),
+    [anchorDate, hijriOffsetDays]
+  );
+  const ayyamAlBeed = useMemo(() => getAyyamAlBeedForGrid(grid.days), [grid.days]);
+  const events = useMemo(
+    () => getUpcomingIslamicEvents(new Date(), hijriOffsetDays),
+    [hijriOffsetDays]
+  );
   const selectedDayLog = getDayLog(selectedDateKey);
   const selectedDateObj = useMemo(() => parseDateKey(selectedDateKey), [selectedDateKey]);
-  const selectedHijri = useMemo(() => getHijriDate(selectedDateObj), [selectedDateObj]);
+  const selectedHijri = useMemo(
+    () => getHijriDate(selectedDateObj, hijriOffsetDays),
+    [selectedDateObj, hijriOffsetDays]
+  );
 
   const stats = useMemo(
     () => computePeriodStats(logs, statsPeriod, anchorDate),
@@ -214,7 +232,7 @@ export function HijriCalendarView() {
 
   return (
     <View style={styles.root}>
-      {/* Clean 2-pill Sub-View Switcher */}
+      {/* Clean 3-pill Sub-View Switcher: Calendar | Overview | Ramadan */}
       <View
         style={[
           styles.subSwitch,
@@ -236,7 +254,7 @@ export function HijriCalendarView() {
               styles.subBtnText,
               { color: subView === 'log' ? '#FAF6EE' : colors.textSecondary },
             ]}>
-            Calendar & Log
+            {isBn ? 'ক্যালেন্ডার' : 'Calendar'}
           </Text>
         </Pressable>
 
@@ -256,7 +274,27 @@ export function HijriCalendarView() {
               styles.subBtnText,
               { color: subView === 'overview' ? '#FAF6EE' : colors.textSecondary },
             ]}>
-            Overview (W / M / Y)
+            {isBn ? 'ওভারভিউ' : 'Overview'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setSubView('ramadan')}
+          style={[
+            styles.subBtn,
+            subView === 'ramadan' && { backgroundColor: colors.primary },
+          ]}>
+          <Ionicons
+            name="moon-outline"
+            size={14}
+            color={subView === 'ramadan' ? '#F2D67B' : colors.textMuted}
+          />
+          <Text
+            style={[
+              styles.subBtnText,
+              { color: subView === 'ramadan' ? '#FAF6EE' : colors.textSecondary },
+            ]}>
+            {isBn ? 'রমজান' : 'Ramadan'}
           </Text>
         </Pressable>
       </View>
@@ -416,7 +454,88 @@ export function HijriCalendarView() {
                 <Text style={[styles.todayLink, { color: colors.primary }]}>Today</Text>
               </Pressable>
             </View>
+
+            {/* Compact Moon-Sighting Offset Control (±2 days) */}
+            <View
+              style={[
+                styles.moonAdjustRow,
+                { borderTopColor: colors.borderSubtle },
+              ]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Ionicons name="moon-outline" size={13} color={colors.gold} />
+                <Text style={[styles.legendText, { color: colors.textSecondary }]}>
+                  {t.moonAdjust}:
+                </Text>
+              </View>
+              <View style={styles.moonStepper}>
+                <Pressable
+                  onPress={() => setHijriOffsetDays(hijriOffsetDays - 1)}
+                  disabled={hijriOffsetDays <= -2}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease Hijri date by 1 day"
+                  style={[
+                    styles.moonStepBtn,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      opacity: hijriOffsetDays <= -2 ? 0.4 : 1,
+                    },
+                  ]}>
+                  <Ionicons name="remove" size={13} color={colors.text} />
+                </Pressable>
+                <Text style={[styles.moonOffsetVal, { color: colors.gold }]}>
+                  {hijriOffsetDays > 0 ? `+${hijriOffsetDays}d` : `${hijriOffsetDays}d`}
+                </Text>
+                <Pressable
+                  onPress={() => setHijriOffsetDays(hijriOffsetDays + 1)}
+                  disabled={hijriOffsetDays >= 2}
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase Hijri date by 1 day"
+                  style={[
+                    styles.moonStepBtn,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      opacity: hijriOffsetDays >= 2 ? 0.4 : 1,
+                    },
+                  ]}>
+                  <Ionicons name="add" size={13} color={colors.text} />
+                </Pressable>
+              </View>
+            </View>
           </View>
+
+          {/* Ayyam al-Beed (13, 14, 15 Hijri White Days Fasting Card) */}
+          {ayyamAlBeed ? (
+            <View
+              style={[
+                styles.ayyamCard,
+                { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder },
+              ]}>
+              <View style={[styles.eventIcon, { backgroundColor: colors.surface }]}>
+                <Ionicons name="ellipse" size={14} color={colors.gold} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.eventName, { color: colors.text }]}>
+                  {t.ayyamAlBeed}
+                </Text>
+                <Text style={[styles.eventDesc, { color: colors.textSecondary }]}>
+                  {grid.monthName} 13–15 • {ayyamAlBeed.label}
+                </Text>
+              </View>
+              <View style={[styles.daysPill, { backgroundColor: colors.primary }]}>
+                <Text style={[styles.daysNum, { color: '#F2D67B' }]}>
+                  {ayyamAlBeed.isActiveNow
+                    ? isBn
+                      ? 'আজ'
+                      : 'Now'
+                    : ayyamAlBeed.daysUntilStart > 0
+                    ? `${ayyamAlBeed.daysUntilStart}d`
+                    : isBn
+                    ? 'শেষ'
+                    : 'Past'}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
           {/* Selected Day Salah & Rakat Log Card */}
           <View
@@ -655,7 +774,9 @@ export function HijriCalendarView() {
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.eventTopRow}>
-                  <Text style={[styles.eventName, { color: colors.text }]}>{ev.name}</Text>
+                  <Text style={[styles.eventName, { color: colors.text }]}>
+                    {isBn ? ev.nameBn : ev.name}
+                  </Text>
                   <Text style={[styles.eventArabic, { color: colors.gold }]}>
                     {ev.arabicName}
                   </Text>
@@ -666,7 +787,7 @@ export function HijriCalendarView() {
                     month: 'short',
                     year: 'numeric',
                   })}{' '}
-                  • {ev.description}
+                  • {isBn ? ev.descriptionBn : ev.description}
                 </Text>
               </View>
               <View style={[styles.daysPill, { backgroundColor: colors.primarySoft }]}>
@@ -677,6 +798,8 @@ export function HijriCalendarView() {
             </View>
           ))}
         </View>
+      ) : subView === 'ramadan' ? (
+        <RamadanPanel />
       ) : (
         /* ================= VIEW 2: WEEKLY / MONTHLY / YEARLY OVERVIEW ================= */
         <View style={styles.stack}>
@@ -855,6 +978,40 @@ const styles = StyleSheet.create({
   monthTitleWrap: { alignItems: 'center' },
   monthTitle: { fontFamily: Fonts.bold, fontSize: 17 },
   monthSubtitle: { fontFamily: Fonts.regular, fontSize: 12, marginTop: 2 },
+  moonAdjustRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+  },
+  moonStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  moonStepBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moonOffsetVal: {
+    fontFamily: Fonts.bold,
+    fontSize: 12,
+    minWidth: 26,
+    textAlign: 'center',
+  },
+  ayyamCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+  },
   weekdayRow: { flexDirection: 'row', marginBottom: 6 },
   weekdayText: { width: `${100 / 7}%`, textAlign: 'center', fontSize: 11 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },

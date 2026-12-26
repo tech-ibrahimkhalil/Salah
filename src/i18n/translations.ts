@@ -35,6 +35,21 @@ export interface AppStrings {
   umrahHajjSub: string;
   learnQuranTitle: string;
   learnQuranSub: string;
+  adhkarTitle: string;
+  adhkarSub: string;
+  kalimasTitle: string;
+  kalimasSub: string;
+  purityTab: string;
+  tajweedLabel: string;
+  translitLabel: string;
+  sleepTimerLabel: string;
+  ayyamAlBeed: string;
+  moonAdjust: string;
+  ramadanHomeTitle: string;
+  ramadanHomeSub: string;
+  modeAuto: string;
+  modeShow: string;
+  modeHide: string;
   salahGuide: string;
   dailyReflection: string;
   surahsCountLabel: string;
@@ -140,6 +155,21 @@ const EN_STRINGS: AppStrings = {
   umrahHajjSub: 'Step-by-Step',
   learnQuranTitle: 'Learn Quran',
   learnQuranSub: 'Noorani Qaida, Tajweed & Quiz',
+  adhkarTitle: 'Adhkar',
+  adhkarSub: 'Morning & Evening',
+  kalimasTitle: '6 Kalimas',
+  kalimasSub: 'Audio & Meaning',
+  purityTab: 'Purity',
+  tajweedLabel: 'Tajweed',
+  translitLabel: 'Pronunciation',
+  sleepTimerLabel: 'Sleep',
+  ayyamAlBeed: 'Ayyam al-Beed (White Days)',
+  moonAdjust: 'Moon',
+  ramadanHomeTitle: 'Ramadan Card on Home',
+  ramadanHomeSub: 'Auto-shows during Ramadan, or show/hide anytime',
+  modeAuto: 'Auto',
+  modeShow: 'Show',
+  modeHide: 'Hide',
   salahGuide: 'Salah Guide',
   dailyReflection: 'Daily Reflection',
   surahsCountLabel: '114 Surahs',
@@ -241,6 +271,21 @@ const BN_STRINGS: AppStrings = {
   umrahHajjSub: 'ধাপে ধাপে গাইড',
   learnQuranTitle: 'কুরআন শিক্ষা',
   learnQuranSub: 'নূরানী কায়দা, তাজবীদ ও কুইজ',
+  adhkarTitle: 'আযকার',
+  adhkarSub: 'সকাল ও সন্ধ্যা',
+  kalimasTitle: '৬ কালিমা',
+  kalimasSub: 'উচ্চারণ ও অর্থসহ',
+  purityTab: 'অযু-গোসল',
+  tajweedLabel: 'তাজবীদ',
+  translitLabel: 'উচ্চারণ',
+  sleepTimerLabel: 'স্লিপ',
+  ayyamAlBeed: 'আইয়ামে বীয (নফল রোজা)',
+  moonAdjust: 'চাঁদ',
+  ramadanHomeTitle: 'হোমে রমজান কার্ড',
+  ramadanHomeSub: 'রমজান এলে অটো চালু হবে, যেকোনো সময় লুকাতে পারবেন',
+  modeAuto: 'অটো',
+  modeShow: 'দেখান',
+  modeHide: 'লুকান',
   salahGuide: 'নামাজের নিয়ম',
   dailyReflection: 'দৈনিক স্মরণ',
   surahsCountLabel: '১১৪ সূরা',

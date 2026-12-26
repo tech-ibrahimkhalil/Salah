@@ -195,18 +195,59 @@ export function normalizeArabicForSearch(text: string): string {
     .toLowerCase();
 }
 
+export interface QuranAyahSearchResponse {
+  results: QuranSearchResult[];
+  totalCount: number;
+}
+
 /**
- * Instant offline full-text search across all 6,236 Ayahs in English, বাংলা, and Arabic.
+ * Instant offline full-text search across all 6,236 Ayahs in English, বাংলা, and Arabic,
+ * returning both the sliced results and the exact total matching ayah count.
  */
-export function searchQuranAyahs(query: string, limit = 60): QuranSearchResult[] {
+export function searchQuranAyahsWithTotal(
+  query: string,
+  limit = 80
+): QuranAyahSearchResponse {
   const trimmed = query.trim();
-  if (trimmed.length < 2) return [];
+  if (trimmed.length < 2) return { results: [], totalCount: 0 };
+
+  // Direct surah:ayah reference lookup (e.g., "2:255", "18:10", "2 255")
+  const refMatch = trimmed.match(/^(\d{1,3})\s*[:.\-\s]\s*(\d{1,3})$/);
+  if (refMatch) {
+    const sNum = Number.parseInt(refMatch[1], 10);
+    const aNum = Number.parseInt(refMatch[2], 10);
+    const meta = getSurahMeta(sNum);
+    if (meta) {
+      const rows = FULL_SURAHS_MAP[String(sNum)] ?? [];
+      const row = rows.find((r) => r[1] === aNum);
+      if (row) {
+        return {
+          totalCount: 1,
+          results: [
+            {
+              surahNumber: meta.number,
+              surahEnglishName: meta.englishName,
+              surahArabicName: meta.name,
+              numberInSurah: row[1],
+              globalNumber: row[0],
+              arabic: row[4] || '',
+              translation: row[6] || '',
+              translationBn: row[7] || '',
+              juz: row[2],
+              page: row[3],
+            },
+          ],
+        };
+      }
+    }
+  }
 
   const lower = trimmed.toLowerCase();
   const normAr = normalizeArabicForSearch(trimmed);
   const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
 
   const results: QuranSearchResult[] = [];
+  let totalCount = 0;
   for (const meta of SURAHS) {
     const rows = FULL_SURAHS_MAP[String(meta.number)] ?? [];
     for (let i = 0; i < rows.length; i++) {
@@ -231,23 +272,30 @@ export function searchQuranAyahs(query: string, limit = 60): QuranSearchResult[]
       }
 
       if (matched) {
-        results.push({
-          surahNumber: meta.number,
-          surahEnglishName: meta.englishName,
-          surahArabicName: meta.name,
-          numberInSurah: r[1],
-          globalNumber: r[0],
-          arabic: uthmani,
-          translation: en,
-          translationBn: bn,
-          juz: r[2],
-          page: r[3],
-        });
-        if (results.length >= limit) {
-          return results;
+        totalCount++;
+        if (results.length < limit) {
+          results.push({
+            surahNumber: meta.number,
+            surahEnglishName: meta.englishName,
+            surahArabicName: meta.name,
+            numberInSurah: r[1],
+            globalNumber: r[0],
+            arabic: uthmani,
+            translation: en,
+            translationBn: bn,
+            juz: r[2],
+            page: r[3],
+          });
         }
       }
     }
   }
-  return results;
+  return { results, totalCount };
+}
+
+/**
+ * Convenience helper returning just the matching Ayah slice.
+ */
+export function searchQuranAyahs(query: string, limit = 60): QuranSearchResult[] {
+  return searchQuranAyahsWithTotal(query, limit).results;
 }

@@ -18,6 +18,7 @@ import type {
   PreAdhanMinutes,
   PrayerAlertMode,
   PrayerTimeAdjustment,
+  RamadanHomeMode,
   ReadingTheme,
   ReciterId,
   TasbihState,
@@ -62,6 +63,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   ayahNotes: {},
   customDuas: [],
   favoriteHadiths: [],
+  showTajweedColors: false,
+  showTransliteration: false,
+  hijriOffsetDays: 0,
+  ramadanHomeMode: 'show',
+  duaCardOrder: [],
+  homeQuickCardOrder: [],
+  homeSectionOrder: [],
 };
 
 interface SettingsContextValue {
@@ -96,6 +104,13 @@ interface SettingsContextValue {
   addCustomDua: (item: Omit<CustomDuaItem, 'id' | 'createdAt'>) => void;
   deleteCustomDua: (id: string) => void;
   toggleFavoriteHadith: (hadithNumber: number) => void;
+  setShowTajweedColors: (enabled: boolean) => void;
+  setShowTransliteration: (enabled: boolean) => void;
+  setHijriOffsetDays: (days: number) => void;
+  setRamadanHomeMode: (mode: RamadanHomeMode) => void;
+  setDuaCardOrder: (order: string[]) => void;
+  setHomeQuickCardOrder: (order: string[]) => void;
+  setHomeSectionOrder: (order: string[]) => void;
   rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
 }
 
@@ -141,6 +156,34 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             favoriteHadiths: Array.isArray(parsed.favoriteHadiths)
               ? parsed.favoriteHadiths
               : prev.favoriteHadiths,
+            showTajweedColors:
+              typeof parsed.showTajweedColors === 'boolean'
+                ? parsed.showTajweedColors
+                : prev.showTajweedColors,
+            showTransliteration:
+              typeof parsed.showTransliteration === 'boolean'
+                ? parsed.showTransliteration
+                : prev.showTransliteration,
+            hijriOffsetDays:
+              typeof parsed.hijriOffsetDays === 'number' &&
+              Number.isFinite(parsed.hijriOffsetDays)
+                ? Math.max(-2, Math.min(2, Math.round(parsed.hijriOffsetDays)))
+                : prev.hijriOffsetDays,
+            ramadanHomeMode:
+              parsed.ramadanHomeMode === 'auto' ||
+              parsed.ramadanHomeMode === 'show' ||
+              parsed.ramadanHomeMode === 'hide'
+                ? parsed.ramadanHomeMode
+                : prev.ramadanHomeMode,
+            duaCardOrder: Array.isArray(parsed.duaCardOrder)
+              ? parsed.duaCardOrder.filter((x): x is string => typeof x === 'string')
+              : prev.duaCardOrder,
+            homeQuickCardOrder: Array.isArray(parsed.homeQuickCardOrder)
+              ? parsed.homeQuickCardOrder.filter((x): x is string => typeof x === 'string')
+              : prev.homeQuickCardOrder,
+            homeSectionOrder: Array.isArray(parsed.homeSectionOrder)
+              ? parsed.homeSectionOrder.filter((x): x is string => typeof x === 'string')
+              : prev.homeSectionOrder,
           }));
         }
       })
@@ -386,6 +429,35 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const setShowTajweedColors = useCallback((enabled: boolean) => {
+    setSettings((prev) => ({ ...prev, showTajweedColors: enabled }));
+  }, []);
+
+  const setShowTransliteration = useCallback((enabled: boolean) => {
+    setSettings((prev) => ({ ...prev, showTransliteration: enabled }));
+  }, []);
+
+  const setHijriOffsetDays = useCallback((days: number) => {
+    const clamped = Math.max(-2, Math.min(2, Math.round(days)));
+    setSettings((prev) => ({ ...prev, hijriOffsetDays: clamped }));
+  }, []);
+
+  const setRamadanHomeMode = useCallback((mode: RamadanHomeMode) => {
+    setSettings((prev) => ({ ...prev, ramadanHomeMode: mode }));
+  }, []);
+
+  const setDuaCardOrder = useCallback((order: string[]) => {
+    setSettings((prev) => ({ ...prev, duaCardOrder: order }));
+  }, []);
+
+  const setHomeQuickCardOrder = useCallback((order: string[]) => {
+    setSettings((prev) => ({ ...prev, homeQuickCardOrder: order }));
+  }, []);
+
+  const setHomeSectionOrder = useCallback((order: string[]) => {
+    setSettings((prev) => ({ ...prev, homeSectionOrder: order }));
+  }, []);
+
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
@@ -419,6 +491,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       addCustomDua,
       deleteCustomDua,
       toggleFavoriteHadith,
+      setShowTajweedColors,
+      setShowTransliteration,
+      setHijriOffsetDays,
+      setRamadanHomeMode,
+      setDuaCardOrder,
+      setHomeQuickCardOrder,
+      setHomeSectionOrder,
       rescheduleAdhanNotifications,
     }),
     [
@@ -453,6 +532,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       addCustomDua,
       deleteCustomDua,
       toggleFavoriteHadith,
+      setShowTajweedColors,
+      setShowTransliteration,
+      setHijriOffsetDays,
+      setRamadanHomeMode,
+      setDuaCardOrder,
+      setHomeQuickCardOrder,
+      setHomeSectionOrder,
       rescheduleAdhanNotifications,
     ]
   );

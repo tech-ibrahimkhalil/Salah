@@ -34,7 +34,28 @@ import {
 } from '@/src/services/offlineMediaService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import { getReadingPalette } from '@/src/theme/readingThemes';
-import type { AyahItem, ReadingTheme, SurahDetail } from '@/src/types';
+import { useAppStrings } from '@/src/i18n/translations';
+import {
+  TAJWEED_COLORS,
+  tokenizeTajweed,
+  transliterateArabic,
+} from '@/src/utils/quranReadingTools';
+import type { AyahItem, ReadingTheme, SleepTimerMode, SurahDetail } from '@/src/types';
+
+function formatCountdownShort(sec: number | null): string {
+  if (sec === null || sec <= 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+const SLEEP_OPTIONS: { key: SleepTimerMode; labelEn: string; labelBn: string }[] = [
+  { key: 'off', labelEn: 'Off', labelBn: 'বন্ধ' },
+  { key: '15m', labelEn: '15 min', labelBn: '১৫ মিনিট' },
+  { key: '30m', labelEn: '30 min', labelBn: '৩০ মিনিট' },
+  { key: '60m', labelEn: '60 min', labelBn: '৬০ মিনিট' },
+  { key: 'end_of_surah', labelEn: 'End of Surah', labelBn: 'সূরা শেষে বন্ধ' },
+];
 
 const READING_THEME_DOTS: { key: ReadingTheme; color: string; border: string; label: string }[] = [
   { key: 'default', color: '#0B3A2C', border: '#E5C158', label: 'Default' },
@@ -49,11 +70,14 @@ export default function SurahReaderScreen() {
   const meta = getSurahMeta(surahNumber);
 
   const { colors, isDark } = useAppTheme();
+  const { t, isBn } = useAppStrings();
   const {
     settings,
     setDefaultReciter,
     setArabicFontSize,
     setReadingTheme,
+    setShowTajweedColors,
+    setShowTransliteration,
     setAyahNote,
     toggleBookmark,
     isBookmarked,
@@ -65,6 +89,9 @@ export default function SurahReaderScreen() {
     isPlaying,
     repeatCount,
     repeatIteration,
+    sleepTimerMode,
+    sleepTimerRemainingSec,
+    setSleepTimer,
     cycleRepeatCount,
     playSurah,
     playVerse,
@@ -82,7 +109,15 @@ export default function SurahReaderScreen() {
   const [downloadingAudio, setDownloadingAudio] = useState(false);
   const [noteAyah, setNoteAyah] = useState<AyahItem | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [sleepModalOpen, setSleepModalOpen] = useState(false);
   const didInitialScrollRef = useRef(false);
+
+  const showTajweed = Boolean(settings.showTajweedColors);
+  const showTranslit = Boolean(settings.showTransliteration);
+  const isReaderDark =
+    settings.readingTheme === 'amoled' ||
+    (settings.readingTheme !== 'sepia' && isDark);
+  const tajweedPalette = isReaderDark ? TAJWEED_COLORS.dark : TAJWEED_COLORS.light;
 
   useEffect(() => {
     setAudioOfflineStatus(isSurahAudioOffline(settings.defaultReciter, surahNumber));
@@ -355,6 +390,121 @@ export default function SurahReaderScreen() {
         </View>
       </View>
 
+      {/* Slim Utility Strip: Color Tajweed • Pronunciation • Sleep Timer */}
+      <View
+        style={[
+          styles.utilityBar,
+          { backgroundColor: palette.cardBg, borderBottomColor: palette.cardBorder },
+        ]}>
+        <Pressable
+          onPress={() => setShowTajweedColors(!showTajweed)}
+          accessibilityRole="button"
+          accessibilityLabel="Toggle color-coded Tajweed"
+          style={[
+            styles.utilPill,
+            {
+              backgroundColor: showTajweed ? colors.primarySoft : colors.surfaceElevated,
+              borderColor: showTajweed ? colors.primary : colors.border,
+            },
+          ]}>
+          <Ionicons
+            name="color-palette-outline"
+            size={12}
+            color={showTajweed ? colors.primary : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.utilPillText,
+              { color: showTajweed ? colors.primary : palette.textPrimary },
+            ]}>
+            {t.tajweedLabel}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setShowTransliteration(!showTranslit)}
+          accessibilityRole="button"
+          accessibilityLabel="Toggle phonetic pronunciation"
+          style={[
+            styles.utilPill,
+            {
+              backgroundColor: showTranslit ? colors.goldSoft : colors.surfaceElevated,
+              borderColor: showTranslit ? colors.gold : colors.border,
+            },
+          ]}>
+          <Ionicons
+            name="text-outline"
+            size={12}
+            color={showTranslit ? palette.goldColor : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.utilPillText,
+              { color: showTranslit ? palette.goldColor : palette.textPrimary },
+            ]}>
+            {t.translitLabel}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setSleepModalOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Set Tilawat sleep timer"
+          style={[
+            styles.utilPill,
+            {
+              backgroundColor: sleepTimerMode !== 'off' ? colors.primary : colors.surfaceElevated,
+              borderColor: sleepTimerMode !== 'off' ? colors.primary : colors.border,
+              marginLeft: 'auto',
+            },
+          ]}>
+          <Ionicons
+            name={sleepTimerMode !== 'off' ? 'moon' : 'moon-outline'}
+            size={12}
+            color={sleepTimerMode !== 'off' ? colors.goldBright : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.utilPillText,
+              { color: sleepTimerMode !== 'off' ? '#FAF6EE' : palette.textPrimary },
+            ]}>
+            {sleepTimerMode === 'off'
+              ? t.sleepTimerLabel
+              : sleepTimerMode === 'end_of_surah'
+              ? 'End'
+              : formatCountdownShort(sleepTimerRemainingSec)}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Tajweed 3-Color Key Strip */}
+      {showTajweed ? (
+        <View
+          style={[
+            styles.tajweedLegendBar,
+            { backgroundColor: palette.cardBg, borderBottomColor: palette.cardBorder },
+          ]}>
+          <View style={styles.tajweedKeyItem}>
+            <View style={[styles.tajweedDot, { backgroundColor: tajweedPalette.ghunnah }]} />
+            <Text style={[styles.tajweedKeyText, { color: palette.textSecondary }]}>
+              {isBn ? 'গুন্নাহ / ইদগাম' : 'Ghunnah / Idgham'}
+            </Text>
+          </View>
+          <View style={styles.tajweedKeyItem}>
+            <View style={[styles.tajweedDot, { backgroundColor: tajweedPalette.qalqalah }]} />
+            <Text style={[styles.tajweedKeyText, { color: palette.textSecondary }]}>
+              {isBn ? 'ক্বলক্বলাহ' : 'Qalqalah'}
+            </Text>
+          </View>
+          <View style={styles.tajweedKeyItem}>
+            <View style={[styles.tajweedDot, { backgroundColor: tajweedPalette.madd }]} />
+            <Text style={[styles.tajweedKeyText, { color: palette.textSecondary }]}>
+              {isBn ? 'মাদ্দ' : 'Madd'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {/* Expandable Reciter Strip */}
       {showReciters ? (
         <View
@@ -623,8 +773,37 @@ export default function SurahReaderScreen() {
                       lineHeight: Math.round(settings.arabicFontSize * 1.95),
                     },
                   ]}>
-                  {item.arabic}
+                  {showTajweed
+                    ? tokenizeTajweed(item.arabic).map((seg, segIdx) => (
+                        <Text
+                          key={segIdx}
+                          style={
+                            seg.rule === 'normal'
+                              ? undefined
+                              : { color: tajweedPalette[seg.rule] }
+                          }>
+                          {seg.text}
+                        </Text>
+                      ))
+                    : item.arabic}
                 </Text>
+
+                {showTranslit ? (
+                  <View style={styles.translitBox}>
+                    {settings.translationLanguage === 'en' ||
+                    settings.translationLanguage === 'both' ? (
+                      <Text style={[styles.translitTextEn, { color: palette.goldColor }]}>
+                        {transliterateArabic(item.arabic, 'en')}
+                      </Text>
+                    ) : null}
+                    {settings.translationLanguage === 'bn' ||
+                    settings.translationLanguage === 'both' ? (
+                      <Text style={[styles.translitTextBn, { color: palette.goldColor }]}>
+                        {transliterateArabic(item.arabicIndoPak || item.arabic, 'bn')}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {settings.showTranslation ? (
                   <View style={{ gap: 6 }}>
@@ -751,6 +930,67 @@ export default function SurahReaderScreen() {
             </View>
           </View>
         </View>
+      </Modal>
+      {/* Sleep Timer Modal */}
+      <Modal
+        visible={sleepModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSleepModalOpen(false)}>
+        <Pressable
+          onPress={() => setSleepModalOpen(false)}
+          style={styles.noteModalBackdrop}>
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[
+              styles.noteModalCard,
+              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+            ]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="moon" size={18} color={colors.gold} />
+              <Text style={[styles.noteModalTitle, { color: colors.text }]}>
+                {isBn ? 'তিলাওয়াত স্লিপ টাইমার' : 'Tilawat Sleep Timer'}
+              </Text>
+            </View>
+            <Text style={{ fontFamily: Fonts.regular, fontSize: 12, color: colors.textMuted }}>
+              {isBn
+                ? 'নির্ধারিত সময় পর কুরআন তিলাওয়াত নিজে থেকেই বন্ধ হয়ে যাবে।'
+                : 'Automatically stop Quran playback after the chosen time.'}
+            </Text>
+            <View style={{ gap: 8 }}>
+              {SLEEP_OPTIONS.map((opt) => {
+                const active = sleepTimerMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      setSleepTimer(opt.key);
+                      setSleepModalOpen(false);
+                    }}
+                    style={[
+                      styles.sleepOptRow,
+                      {
+                        backgroundColor: active ? colors.primary : colors.surfaceElevated,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: isBn ? Fonts.banglaSemiBold : Fonts.semiBold,
+                        fontSize: 14,
+                        color: active ? '#FAF6EE' : colors.text,
+                      }}>
+                      {isBn ? opt.labelBn : opt.labelEn}
+                    </Text>
+                    {active ? (
+                      <Ionicons name="checkmark-circle" size={18} color={colors.goldBright} />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Pressable>
+        </Pressable>
       </Modal>
     </ScreenContainer>
   );
@@ -889,6 +1129,74 @@ const styles = StyleSheet.create({
   toolPillText: {
     fontFamily: Fonts.semiBold,
     fontSize: 11,
+  },
+  utilityBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+    gap: 6,
+    borderBottomWidth: 1,
+  },
+  utilPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  utilPillText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 10.5,
+  },
+  tajweedLegendBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+    paddingVertical: 5,
+    paddingHorizontal: Spacing.md,
+    borderBottomWidth: 1,
+  },
+  tajweedKeyItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  tajweedDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  tajweedKeyText: {
+    fontFamily: Fonts.medium,
+    fontSize: 10.5,
+  },
+  translitBox: {
+    marginBottom: 8,
+    gap: 3,
+  },
+  translitTextEn: {
+    fontFamily: Fonts.medium,
+    fontSize: 13,
+    lineHeight: 20,
+    fontStyle: 'italic',
+  },
+  translitTextBn: {
+    fontFamily: Fonts.bangla,
+    fontSize: 13,
+    lineHeight: 21,
+  },
+  sleepOptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
   },
   reciterDrawer: {
     paddingHorizontal: Spacing.md,

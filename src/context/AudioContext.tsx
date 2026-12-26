@@ -18,7 +18,7 @@ import {
 import { getSurahMeta } from '@/src/data/surahs';
 import { getLocalSurahAudioSource } from '@/src/services/offlineMediaService';
 import { stopSpeaking } from '@/src/services/speechService';
-import type { AyahRepeatCount, MuezzinId, ReciterId } from '@/src/types';
+import type { AyahRepeatCount, MuezzinId, ReciterId, SleepTimerMode } from '@/src/types';
 
 export interface ActiveQuranTrack {
   mode: 'surah' | 'verse';
@@ -50,6 +50,8 @@ interface AudioContextValue {
   audioError: string | null;
   repeatCount: AyahRepeatCount;
   repeatIteration: number;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerRemainingSec: number | null;
 
   // Adhan playback state
   activeAdhan: ActiveAdhanState | null;
@@ -59,6 +61,7 @@ interface AudioContextValue {
   // Controls
   setRepeatCount: (count: AyahRepeatCount) => void;
   cycleRepeatCount: () => void;
+  setSleepTimer: (mode: SleepTimerMode) => void;
   playSurah: (surahNumber: number, reciterId: ReciterId) => Promise<void>;
   playVerse: (
     surahNumber: number,
@@ -286,6 +289,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [audioError, setAudioError] = useState<string | null>(null);
   const [repeatCount, setRepeatCountState] = useState<AyahRepeatCount>(1);
   const [repeatIteration, setRepeatIteration] = useState(1);
+  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null);
 
   const [activeAdhan, setActiveAdhan] = useState<ActiveAdhanState | null>(null);
   const [adhanPlaying, setAdhanPlaying] = useState(false);
@@ -299,6 +304,56 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   repeatCountRef.current = repeatCount;
   const repeatIterationRef = useRef(1);
   repeatIterationRef.current = repeatIteration;
+  const sleepTimerModeRef = useRef<SleepTimerMode>('off');
+  sleepTimerModeRef.current = sleepTimerMode;
+  const sleepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopQuranRef = useRef<(() => void) | null>(null);
+
+  const clearSleepTimer = useCallback(() => {
+    if (sleepIntervalRef.current !== null) {
+      clearInterval(sleepIntervalRef.current);
+      sleepIntervalRef.current = null;
+    }
+    sleepTimerModeRef.current = 'off';
+    setSleepTimerMode('off');
+    setSleepTimerRemainingSec(null);
+  }, []);
+
+  const setSleepTimer = useCallback(
+    (mode: SleepTimerMode) => {
+      if (sleepIntervalRef.current !== null) {
+        clearInterval(sleepIntervalRef.current);
+        sleepIntervalRef.current = null;
+      }
+      sleepTimerModeRef.current = mode;
+      setSleepTimerMode(mode);
+
+      if (mode === 'off' || mode === 'end_of_surah') {
+        setSleepTimerRemainingSec(null);
+        return;
+      }
+
+      const minutes = mode === '15m' ? 15 : mode === '30m' ? 30 : 60;
+      const totalSecs = minutes * 60;
+      setSleepTimerRemainingSec(totalSecs);
+      sleepIntervalRef.current = setInterval(() => {
+        setSleepTimerRemainingSec((prev) => {
+          if (prev === null || prev <= 1) {
+            if (sleepIntervalRef.current !== null) {
+              clearInterval(sleepIntervalRef.current);
+              sleepIntervalRef.current = null;
+            }
+            sleepTimerModeRef.current = 'off';
+            setSleepTimerMode('off');
+            stopQuranRef.current?.();
+            return null;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    },
+    []
+  );
 
   const playVerseInternalRef = useRef<
     ((
@@ -349,6 +404,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       if (s.error) setAudioError(s.error);
       if (s.didFinish) {
         const track = quranTrackRef.current;
+        const stopAtEndOfSurah = sleepTimerModeRef.current === 'end_of_surah';
         if (
           track &&
           track.mode === 'verse' &&
@@ -357,18 +413,28 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         ) {
           const targetRepeat = repeatCountRef.current;
           const curIter = repeatIterationRef.current;
-          if (targetRepeat === 0 || curIter < targetRepeat) {
-            const nextIter = curIter + 1;
-            repeatIterationRef.current = nextIter;
-            setRepeatIteration(nextIter);
-            playVerseInternalRef.current?.(
-              track.surahNumber,
-              track.ayahNumber,
-              track.globalAyahNumber,
-              track.reciterId,
-              track.autoAdvance,
-              true
-            );
+          if (stopAtEndOfSurah && track.ayahNumber >= track.totalAyahs && (targetRepeat !== 0 && curIter >= targetRepeat)) {
+            repeatIterationRef.current = 1;
+            setRepeatIteration(1);
+            stopQuranRef.current?.();
+          } else if (targetRepeat === 0 || curIter < targetRepeat) {
+            if (stopAtEndOfSurah && targetRepeat === 0 && track.ayahNumber >= track.totalAyahs) {
+              repeatIterationRef.current = 1;
+              setRepeatIteration(1);
+              stopQuranRef.current?.();
+            } else {
+              const nextIter = curIter + 1;
+              repeatIterationRef.current = nextIter;
+              setRepeatIteration(nextIter);
+              playVerseInternalRef.current?.(
+                track.surahNumber,
+                track.ayahNumber,
+                track.globalAyahNumber,
+                track.reciterId,
+                track.autoAdvance,
+                true
+              );
+            }
           } else if (track.autoAdvance && track.ayahNumber < track.totalAyahs) {
             repeatIterationRef.current = 1;
             setRepeatIteration(1);
@@ -385,6 +451,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
             setRepeatIteration(1);
             setIsPlaying(false);
           }
+        } else if (stopAtEndOfSurah) {
+          stopQuranRef.current?.();
         } else {
           setIsPlaying(false);
         }
@@ -403,6 +471,10 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     adhanAdapterRef.current = aAdapter;
 
     return () => {
+      if (sleepIntervalRef.current !== null) {
+        clearInterval(sleepIntervalRef.current);
+        sleepIntervalRef.current = null;
+      }
       qAdapter.dispose();
       aAdapter.dispose();
     };
@@ -416,6 +488,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const stopQuran = useCallback(() => {
+    clearSleepTimer();
     quranAdapterRef.current?.stop();
     setIsPlaying(false);
     setIsLoading(false);
@@ -423,7 +496,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     setDuration(0);
     setAudioError(null);
     setQuranTrack(null);
-  }, []);
+  }, [clearSleepTimer]);
+  stopQuranRef.current = stopQuran;
 
   const playSurah = useCallback(
     async (surahNumber: number, reciterId: ReciterId) => {
@@ -588,11 +662,14 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       audioError,
       repeatCount,
       repeatIteration,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
       setRepeatCount,
       cycleRepeatCount,
+      setSleepTimer,
       playSurah,
       playVerse,
       togglePlayPause,
@@ -612,11 +689,14 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       audioError,
       repeatCount,
       repeatIteration,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
       setRepeatCount,
       cycleRepeatCount,
+      setSleepTimer,
       playSurah,
       playVerse,
       togglePlayPause,

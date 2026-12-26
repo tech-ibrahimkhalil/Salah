@@ -1,13 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   FlatList,
   Image,
   Modal,
@@ -22,6 +18,7 @@ import {
   View,
 } from 'react-native';
 
+import { PageCurlOverlay } from '@/src/components/PageCurlOverlay';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
@@ -57,6 +54,7 @@ export interface MushafReaderViewProps {
 }
 
 type JumpTab = 'para' | 'surah' | 'page';
+type CurlMode = 'idle' | 'forward' | 'backward';
 
 const STORAGE_KEY_HAFEZI = '@noor_salah_mushaf_page_hafezi';
 const STORAGE_KEY_MADINAH = '@noor_salah_mushaf_page_madinah';
@@ -69,6 +67,209 @@ function toArabicDigits(num: number): string {
     .join('');
 }
 
+interface MushafPageSheetProps {
+  targetPage: number;
+  edition: MushafEdition;
+  fontSize: number;
+  paperBg: string;
+  inkColor: string;
+  goldColor: string;
+  goldBorder: string;
+  goldSoft: string;
+  primaryColor: string;
+  textSecondary: string;
+  textMuted: string;
+  isInteractive: boolean;
+  sheetWidth: number;
+  sheetHeight: number;
+  imgLoading: boolean;
+  imgError: boolean;
+  isPageLoaded: boolean;
+  onLoadStart: (pageNum: number) => void;
+  onLoadSuccess: (pageNum: number) => void;
+  onLoadEnd: (pageNum: number) => void;
+  onLoadError: (pageNum: number) => void;
+  onSavePara: () => void;
+}
+
+const MushafPageSheet = React.memo(function MushafPageSheet({
+  targetPage,
+  edition,
+  fontSize,
+  paperBg,
+  inkColor,
+  goldColor,
+  goldBorder,
+  goldSoft,
+  primaryColor,
+  textSecondary,
+  textMuted,
+  isInteractive,
+  sheetWidth,
+  sheetHeight,
+  imgLoading,
+  imgError,
+  isPageLoaded,
+  onLoadStart,
+  onLoadSuccess,
+  onLoadEnd,
+  onLoadError,
+  onSavePara,
+}: MushafPageSheetProps) {
+  const pJuz = getJuzForPage(targetPage);
+  const pJuzInfo = JUZ_LIST.find((j) => j.juz === pJuz) ?? JUZ_LIST[0];
+  const pData = useMemo(
+    () => (edition === 'hafezi' ? getMushafPageAyahs(targetPage) : null),
+    [edition, targetPage]
+  );
+
+  return (
+    <View
+      style={[
+        styles.pageOuterFrame,
+        {
+          width: sheetWidth,
+          height: sheetHeight,
+          backgroundColor: paperBg,
+          borderColor: goldColor,
+        },
+      ]}>
+      {/* Ornate 4 corner accents inside outer border */}
+      <View style={[styles.cornerTick, styles.cornerTL, { borderColor: goldColor }]} />
+      <View style={[styles.cornerTick, styles.cornerTR, { borderColor: goldColor }]} />
+      <View style={[styles.cornerTick, styles.cornerBL, { borderColor: goldColor }]} />
+      <View style={[styles.cornerTick, styles.cornerBR, { borderColor: goldColor }]} />
+
+      <View style={[styles.pageInnerFrame, { borderColor: goldBorder }]}>
+        {edition === 'hafezi' ? (
+          <>
+            <View style={styles.pageMetaHeader}>
+              <Text style={[styles.pageMetaText, { color: goldColor }]}>
+                الجزء {toArabicDigits(pJuz)} • {pJuzInfo.nameEn}
+              </Text>
+              <Text style={[styles.pageMetaText, { color: textMuted }]}>
+                Indo-Pak 15L
+              </Text>
+            </View>
+
+            <ScrollView
+              style={styles.hafeziScrollView}
+              scrollEnabled={isInteractive}
+              nestedScrollEnabled
+              overScrollMode="always"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.hafeziScroll, { flexGrow: 1 }]}>
+              {pData?.groups.map((group) => (
+                <View key={`${targetPage}-${group.surahNumber}`} style={styles.surahBlock}>
+                  {group.isSurahStart ? (
+                    <View
+                      style={[
+                        styles.surahHeaderBanner,
+                        { backgroundColor: goldSoft, borderColor: goldBorder },
+                      ]}>
+                      <Text style={[styles.surahHeaderAr, { color: goldColor }]}>
+                        {group.surahName}
+                      </Text>
+                      <Text style={[styles.surahHeaderEn, { color: textSecondary }]}>
+                        {group.surahNumber}. {group.surahEnglishName} • {group.revelationType}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {group.isSurahStart && group.surahNumber !== 1 && group.surahNumber !== 9 ? (
+                    <Text style={[styles.bismillah, { color: primaryColor }]}>
+                      بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ
+                    </Text>
+                  ) : null}
+
+                  <Text
+                    style={[
+                      styles.hafeziParagraph,
+                      {
+                        color: inkColor,
+                        fontSize,
+                        lineHeight: Math.round(fontSize * 1.92),
+                      },
+                    ]}>
+                    {group.ayahs.map((a) => (
+                      <Text key={a.number}>
+                        {a.arabicIndoPak || a.arabic}{' '}
+                        <Text style={[styles.ayahRosette, { color: goldColor }]}>
+                          {'\uFD3F'}
+                          {toArabicDigits(a.numberInSurah)}
+                          {'\uFD3E'}{' '}
+                        </Text>
+                      </Text>
+                    ))}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+
+            <View style={styles.pageMetaFooter}>
+              <Text style={[styles.pageNumText, { color: goldColor }]}>
+                صفحة {toArabicDigits(targetPage)} • {targetPage} / 604
+              </Text>
+              <Text style={[styles.swipeHint, { color: textMuted }]}>
+                Drag or swipe to flip page
+              </Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={styles.madinahMetaRow}>
+              <Text style={styles.madinahMetaText}>
+                Madinah Mushaf • Para {pJuz}
+              </Text>
+              <Text style={styles.madinahMetaText}>Page {targetPage} / 604</Text>
+            </View>
+
+            <View style={styles.madinahImageWrap}>
+              {isInteractive && imgLoading && !imgError && !isPageLoaded ? (
+                <View style={styles.madinahLoader}>
+                  <ActivityIndicator size="large" color="#064E3B" />
+                  <Text style={styles.madinahLoaderText}>Loading page {targetPage}...</Text>
+                </View>
+              ) : null}
+
+              {isInteractive && imgError ? (
+                <View style={styles.madinahErrorBox}>
+                  <Ionicons name="cloud-offline-outline" size={38} color="#064E3B" />
+                  <Text style={styles.madinahErrorTitle}>
+                    Page {targetPage} not downloaded
+                  </Text>
+                  <Text style={styles.madinahErrorSub}>
+                    Connect to internet or save Para {pJuz} for offline reading. You can
+                    also read Hafezi 15L anytime offline!
+                  </Text>
+                  <Pressable onPress={onSavePara} style={styles.madinahRetryBtn}>
+                    <Text style={styles.madinahRetryText}>
+                      Save Para {pJuz} Offline
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Image
+                  source={{ uri: getMadinahPageUri(targetPage) }}
+                  style={styles.madinahImage}
+                  resizeMode="contain"
+                  fadeDuration={0}
+                  onLoadStart={() => onLoadStart(targetPage)}
+                  onLoad={() => onLoadSuccess(targetPage)}
+                  onLoadEnd={() => onLoadEnd(targetPage)}
+                  onError={() => onLoadError(targetPage)}
+                />
+              )}
+            </View>
+
+            <Text style={styles.madinahSwipeHint}>Drag or swipe to flip page</Text>
+          </>
+        )}
+      </View>
+    </View>
+  );
+});
+
 export function MushafReaderView({
   edition,
   onOpenDownloads,
@@ -78,10 +279,20 @@ export function MushafReaderView({
   const { colors, isDark } = useAppTheme();
   const { settings, setReadingTheme } = useSettings();
   const palette = getReadingPalette(settings.readingTheme ?? 'default', colors, isDark);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const storageKey = edition === 'hafezi' ? STORAGE_KEY_HAFEZI : STORAGE_KEY_MADINAH;
 
-  const [page, setPage] = useState(1);
+  // Permanent 2-slot ping-pong state (zero unmounts, zero frame-swap flicker!)
+  const [slots, setSlots] = useState<[number, number]>([1, 2]);
+  const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
+  const [curlMode, setCurlMode] = useState<CurlMode>('idle');
+  const [curlProgress, setCurlProgress] = useState(0);
+
+  const [stageSize, setStageSize] = useState({
+    width: Math.max(300, Math.round(windowWidth - 32)),
+    height: Math.max(360, Math.round(windowHeight - 280)),
+  });
+
   const [fontSize, setFontSize] = useState(23);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [jumpTab, setJumpTab] = useState<JumpTab>('para');
@@ -94,23 +305,91 @@ export function MushafReaderView({
   const [savingPara, setSavingPara] = useState(false);
   const [paraProgress, setParaProgress] = useState({ done: 0, total: 0 });
   const [pageSavedFlag, setPageSavedFlag] = useState(false);
+
   const cancelRef = useRef({ cancelled: false });
-
-  // Two-layer physical page-turn state & animations
-  const [stageWidth, setStageWidth] = useState(Math.max(320, windowWidth - 32));
-  const [turnDir, setTurnDir] = useState<1 | -1 | null>(null);
-  const turnDirRef = useRef<1 | -1 | null>(null);
-  turnDirRef.current = turnDir;
-
-  const dragX = useRef(new Animated.Value(0)).current;
-  const isTurningRef = useRef(false);
-  const pendingSwapRef = useRef(false);
-  const pageRef = useRef(page);
-  pageRef.current = page;
-  const widthRef = useRef(stageWidth);
-  widthRef.current = Math.max(320, stageWidth);
+  const rafRef = useRef<number | null>(null);
+  const animatingRef = useRef(false);
+  const slotsRef = useRef<[number, number]>(slots);
+  slotsRef.current = slots;
+  const activeSlotRef = useRef<0 | 1>(activeSlot);
+  activeSlotRef.current = activeSlot;
+  const curlModeRef = useRef<CurlMode>(curlMode);
+  curlModeRef.current = curlMode;
+  const curlProgressRef = useRef(0);
+  curlProgressRef.current = curlProgress;
+  const stageSizeRef = useRef(stageSize);
+  stageSizeRef.current = stageSize;
   const stageRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const loadedPagesRef = useRef<Set<number>>(new Set());
+
+  const page = slots[activeSlot];
+  const otherSlot: 0 | 1 = activeSlot === 0 ? 1 : 0;
+
+  const cancelAnimation = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    animatingRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelRef.current.cancelled = true;
+      cancelAnimation();
+    };
+  }, [cancelAnimation]);
+
+  // Smooth cubic ease-out animation driver using requestAnimationFrame
+  const animateCurl = useCallback(
+    (from: number, to: number, durationMs: number, onDone: () => void) => {
+      cancelAnimation();
+      animatingRef.current = true;
+      const startTime = Date.now();
+      const delta = to - from;
+
+      const tick = () => {
+        const elapsed = Date.now() - startTime;
+        const rawT = Math.min(1, elapsed / durationMs);
+        // Smooth cubic ease-out (zero overshoot, zero bounce/shake)
+        const eased = 1 - Math.pow(1 - rawT, 3);
+        const val = from + delta * eased;
+        curlProgressRef.current = val;
+        setCurlProgress(val);
+
+        if (rawT < 1) {
+          rafRef.current = requestAnimationFrame(tick);
+        } else {
+          rafRef.current = null;
+          animatingRef.current = false;
+          onDone();
+        }
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [cancelAnimation]
+  );
+
+  // Direct jump to any page (updates active slot & prepares next page in hidden slot)
+  const goToPage = useCallback(
+    (next: number) => {
+      const clamped = Math.max(1, Math.min(604, Math.round(next)));
+      cancelAnimation();
+      const act = activeSlotRef.current;
+      const oth: 0 | 1 = act === 0 ? 1 : 0;
+      const updated: [number, number] = [...slotsRef.current] as [number, number];
+      updated[act] = clamped;
+      updated[oth] = clamped < 604 ? clamped + 1 : clamped;
+      slotsRef.current = updated;
+      setSlots(updated);
+      curlModeRef.current = 'idle';
+      setCurlMode('idle');
+      curlProgressRef.current = 0;
+      setCurlProgress(0);
+    },
+    [cancelAnimation]
+  );
 
   // Load saved last page for this edition (also refreshes when returning from fullscreen Read screen)
   useFocusEffect(
@@ -120,23 +399,34 @@ export function MushafReaderView({
         .then((val) => {
           if (!active || !val) return;
           const parsed = Number.parseInt(val, 10);
-          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 604) {
-            setPage(parsed);
-          } else {
-            setPage(1);
+          const target =
+            Number.isFinite(parsed) && parsed >= 1 && parsed <= 604 ? parsed : 1;
+          if (target !== slotsRef.current[activeSlotRef.current]) {
+            goToPage(target);
           }
         })
         .catch(() => {});
       return () => {
         active = false;
       };
-    }, [storageKey])
+    }, [storageKey, goToPage])
   );
 
-  // Persist current page & pre-warm adjacent Madinah page images silently
+  // Persist current page, keep hidden slot ready for next forward turn & preload neighbors
   useEffect(() => {
     AsyncStorage.setItem(storageKey, String(page)).catch(() => {});
     setJumpPageInput(String(page));
+
+    if (curlMode === 'idle' && page < 604) {
+      const oth: 0 | 1 = activeSlot === 0 ? 1 : 0;
+      if (slots[oth] !== page + 1) {
+        const updated: [number, number] = [...slots] as [number, number];
+        updated[oth] = page + 1;
+        slotsRef.current = updated;
+        setSlots(updated);
+      }
+    }
+
     if (edition === 'madinah') {
       setPageSavedFlag(isMadinahPageDownloaded(page));
       setImgError(false);
@@ -146,7 +436,11 @@ export function MushafReaderView({
       );
       neighbors.forEach((p) => {
         const uri = getMadinahPageUri(p);
-        if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.Image === 'function') {
+        if (
+          Platform.OS === 'web' &&
+          typeof window !== 'undefined' &&
+          typeof window.Image === 'function'
+        ) {
           const pre = new window.Image();
           pre.onload = () => {
             loadedPagesRef.current.add(p);
@@ -161,23 +455,245 @@ export function MushafReaderView({
         }
       });
     }
-  }, [page, storageKey, edition]);
+  }, [page, storageKey, edition, curlMode, activeSlot, slots]);
 
-  // Synchronously reset animated offset BEFORE paint after React swaps to the new page (zero flicker!)
-  useLayoutEffect(() => {
-    if (!pendingSwapRef.current) return;
-    pendingSwapRef.current = false;
-    dragX.setValue(0);
-    turnDirRef.current = null;
-    setTurnDir(null);
-    isTurningRef.current = false;
-  }, [page, dragX]);
+  // Complete a forward or backward curl turn cleanly with zero vibration & zero unmount
+  const finishTurn = useCallback(
+    (direction: 1 | -1) => {
+      if (animatingRef.current) return;
+      const curPage = slotsRef.current[activeSlotRef.current];
+      const target = curPage + direction;
+      if (target < 1 || target > 604) return;
 
-  useEffect(() => {
-    return () => {
-      cancelRef.current.cancelled = true;
-    };
+      const act = activeSlotRef.current;
+      const oth: 0 | 1 = act === 0 ? 1 : 0;
+
+      // Ensure the hidden slot holds the exact target page before curling
+      if (slotsRef.current[oth] !== target) {
+        const updated: [number, number] = [...slotsRef.current] as [number, number];
+        updated[oth] = target;
+        slotsRef.current = updated;
+        setSlots(updated);
+      }
+
+      if (direction === 1) {
+        const startT = curlModeRef.current === 'forward' ? curlProgressRef.current : 0;
+        curlModeRef.current = 'forward';
+        setCurlMode('forward');
+        animateCurl(startT, 1, Math.max(150, Math.round(350 * (1 - startT))), () => {
+          // Target is already rendered at full size inside `oth` — promote it with ZERO unmount!
+          activeSlotRef.current = oth;
+          setActiveSlot(oth);
+          curlModeRef.current = 'idle';
+          setCurlMode('idle');
+          curlProgressRef.current = 0;
+          setCurlProgress(0);
+        });
+      } else {
+        const startT = curlModeRef.current === 'backward' ? curlProgressRef.current : 0;
+        curlModeRef.current = 'backward';
+        setCurlMode('backward');
+        animateCurl(startT, 1, Math.max(150, Math.round(350 * (1 - startT))), () => {
+          // Target is already rendered at full size inside `oth` — promote it with ZERO unmount!
+          activeSlotRef.current = oth;
+          setActiveSlot(oth);
+          curlModeRef.current = 'idle';
+          setCurlMode('idle');
+          curlProgressRef.current = 0;
+          setCurlProgress(0);
+        });
+      }
+    },
+    [animateCurl]
+  );
+
+  const cancelCurlBack = useCallback(() => {
+    const mode = curlModeRef.current;
+    if (mode === 'idle') return;
+    animateCurl(curlProgressRef.current, 0, 200, () => {
+      curlModeRef.current = 'idle';
+      setCurlMode('idle');
+      curlProgressRef.current = 0;
+      setCurlProgress(0);
+    });
+  }, [animateCurl]);
+
+  const applyDragDelta = useCallback((dx: number) => {
+    const act = activeSlotRef.current;
+    const oth: 0 | 1 = act === 0 ? 1 : 0;
+    const curPage = slotsRef.current[act];
+    const w = Math.max(240, stageSizeRef.current.width);
+
+    if (dx < 0) {
+      if (curPage >= 604) {
+        if (curlModeRef.current !== 'idle') {
+          curlModeRef.current = 'idle';
+          setCurlMode('idle');
+          curlProgressRef.current = 0;
+          setCurlProgress(0);
+        }
+        return;
+      }
+      if (slotsRef.current[oth] !== curPage + 1) {
+        const updated: [number, number] = [...slotsRef.current] as [number, number];
+        updated[oth] = curPage + 1;
+        slotsRef.current = updated;
+        setSlots(updated);
+      }
+      if (curlModeRef.current !== 'forward') {
+        curlModeRef.current = 'forward';
+        setCurlMode('forward');
+      }
+      const nextT = Math.max(0.005, Math.min(0.995, -dx / w));
+      curlProgressRef.current = nextT;
+      setCurlProgress(nextT);
+    } else if (dx > 0) {
+      if (curPage <= 1) {
+        if (curlModeRef.current !== 'idle') {
+          curlModeRef.current = 'idle';
+          setCurlMode('idle');
+          curlProgressRef.current = 0;
+          setCurlProgress(0);
+        }
+        return;
+      }
+      if (slotsRef.current[oth] !== curPage - 1) {
+        const updated: [number, number] = [...slotsRef.current] as [number, number];
+        updated[oth] = curPage - 1;
+        slotsRef.current = updated;
+        setSlots(updated);
+      }
+      if (curlModeRef.current !== 'backward') {
+        curlModeRef.current = 'backward';
+        setCurlMode('backward');
+      }
+      const nextT = Math.max(0.005, Math.min(0.995, dx / w));
+      curlProgressRef.current = nextT;
+      setCurlProgress(nextT);
+    }
   }, []);
+
+  // Web keyboard arrow support
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (jumpOpen) return;
+      if (e.key === 'Escape' && isFullscreen) {
+        onExitFullscreen?.();
+      } else if (e.key === 'ArrowRight') {
+        finishTurn(1);
+      } else if (e.key === 'ArrowLeft') {
+        finishTurn(-1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [finishTurn, jumpOpen, isFullscreen, onExitFullscreen]);
+
+  // Native touch swipe handler (horizontal-only so vertical Hafezi scrolling is never blocked)
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: () => false,
+        onMoveShouldSetPanResponderCapture: (_, g) =>
+          !animatingRef.current &&
+          Math.abs(g.dx) > 16 &&
+          Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
+        onMoveShouldSetPanResponder: (_, g) =>
+          !animatingRef.current &&
+          Math.abs(g.dx) > 16 &&
+          Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderMove: (_, g) => {
+          if (animatingRef.current) return;
+          applyDragDelta(g.dx);
+        },
+        onPanResponderRelease: (_, g) => {
+          if (animatingRef.current) return;
+          if (g.dx < -48 || g.vx < -0.3) {
+            finishTurn(1);
+          } else if (g.dx > 48 || g.vx > 0.3) {
+            finishTurn(-1);
+          } else {
+            cancelCurlBack();
+          }
+        },
+        onPanResponderTerminate: () => {
+          if (!animatingRef.current) cancelCurlBack();
+        },
+      }),
+    [applyDragDelta, finishTurn, cancelCurlBack]
+  );
+
+  // Interactive Web mouse-drag handler so preview users can physically curl pages
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    let dragging = false;
+    let active = false;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+
+    const onDown = (e: MouseEvent) => {
+      if (animatingRef.current || jumpOpen || e.button !== 0) return;
+      const el = stageRef.current as unknown as HTMLElement | null;
+      if (!el || !el.contains(e.target as Node)) return;
+      dragging = true;
+      active = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = e.clientX;
+      lastTime = Date.now();
+    };
+
+    const onMove = (e: MouseEvent) => {
+      if (!dragging || animatingRef.current) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!active) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          active = true;
+        } else if (Math.abs(dy) > 14) {
+          dragging = false;
+          return;
+        } else {
+          return;
+        }
+      }
+      e.preventDefault();
+      applyDragDelta(dx);
+      lastX = e.clientX;
+      lastTime = Date.now();
+    };
+
+    const onUp = (e: MouseEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      if (!active || animatingRef.current) return;
+      active = false;
+      const dx = e.clientX - startX;
+      const dt = Math.max(16, Date.now() - lastTime);
+      const vx = (e.clientX - lastX) / dt;
+      if (dx < -48 || vx < -0.3) {
+        finishTurn(1);
+      } else if (dx > 48 || vx > 0.3) {
+        finishTurn(-1);
+      } else {
+        cancelCurlBack();
+      }
+    };
+
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [applyDragDelta, finishTurn, cancelCurlBack, jumpOpen]);
 
   const currentJuz = useMemo(() => getJuzForPage(page), [page]);
   const currentJuzInfo = useMemo(
@@ -196,253 +712,7 @@ export function MushafReaderView({
     );
   }, [surahQuery]);
 
-  const goToPage = useCallback(
-    (next: number) => {
-      const clamped = Math.max(1, Math.min(604, Math.round(next)));
-      pendingSwapRef.current = false;
-      isTurningRef.current = false;
-      dragX.setValue(0);
-      turnDirRef.current = null;
-      setTurnDir(null);
-      setPage(clamped);
-    },
-    [dragX]
-  );
-
-  const setActiveTurnDirection = useCallback((dir: 1 | -1 | null) => {
-    if (turnDirRef.current !== dir) {
-      turnDirRef.current = dir;
-      setTurnDir(dir);
-    }
-  }, []);
-
-  const snapBack = useCallback(() => {
-    Animated.spring(dragX, {
-      toValue: 0,
-      useNativeDriver: Platform.OS !== 'web',
-      tension: 120,
-      friction: 18,
-    }).start(({ finished }) => {
-      if (finished && !pendingSwapRef.current) {
-        setActiveTurnDirection(null);
-      }
-    });
-  }, [dragX, setActiveTurnDirection]);
-
-  // Complete physical two-layer page flip (1 = next page, -1 = previous page)
-  const commitPageTurn = useCallback(
-    (direction: 1 | -1) => {
-      if (isTurningRef.current) return;
-      const target = pageRef.current + direction;
-      if (target < 1 || target > 604) {
-        snapBack();
-        return;
-      }
-
-      isTurningRef.current = true;
-      setActiveTurnDirection(direction);
-      const w = widthRef.current;
-
-      Animated.timing(dragX, {
-        toValue: direction === 1 ? -w : w,
-        duration: 340,
-        easing: Easing.bezier(0.25, 0.9, 0.3, 1),
-        useNativeDriver: Platform.OS !== 'web',
-      }).start(({ finished }) => {
-        if (!finished) {
-          isTurningRef.current = false;
-          return;
-        }
-        if (Platform.OS !== 'web') {
-          Haptics.selectionAsync().catch(() => {});
-        }
-        // Defer dragX reset to useLayoutEffect([page]) so swap happens before paint with zero snap-back
-        pendingSwapRef.current = true;
-        setPage(target);
-      });
-    },
-    [dragX, setActiveTurnDirection, snapBack]
-  );
-
-  // Web keyboard arrow support
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (jumpOpen) return;
-      if (e.key === 'Escape' && isFullscreen) {
-        onExitFullscreen?.();
-      } else if (e.key === 'ArrowRight') {
-        commitPageTurn(1);
-      } else if (e.key === 'ArrowLeft') {
-        commitPageTurn(-1);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commitPageTurn, jumpOpen, isFullscreen, onExitFullscreen]);
-
-  // Native touch swipe handler (strictly horizontal-dominant so vertical ScrollView scrolling is never blocked)
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: () => false,
-        onMoveShouldSetPanResponderCapture: (_, g) =>
-          !isTurningRef.current &&
-          Math.abs(g.dx) > 18 &&
-          Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
-        onMoveShouldSetPanResponder: (_, g) =>
-          !isTurningRef.current &&
-          Math.abs(g.dx) > 18 &&
-          Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => {
-          if (isTurningRef.current) return;
-          const cur = pageRef.current;
-          const dir: 1 | -1 = g.dx < 0 ? 1 : -1;
-          const atEdge = (cur <= 1 && dir === -1) || (cur >= 604 && dir === 1);
-          setActiveTurnDirection(atEdge ? null : dir);
-          dragX.setValue(atEdge ? g.dx * 0.22 : g.dx);
-        },
-        onPanResponderRelease: (_, g) => {
-          if (isTurningRef.current) return;
-          if (g.dx < -55 || g.vx < -0.35) {
-            commitPageTurn(1);
-          } else if (g.dx > 55 || g.vx > 0.35) {
-            commitPageTurn(-1);
-          } else {
-            snapBack();
-          }
-        },
-        onPanResponderTerminate: () => {
-          if (!isTurningRef.current) snapBack();
-        },
-      }),
-    [commitPageTurn, dragX, setActiveTurnDirection, snapBack]
-  );
-
-  // Interactive Web mouse-drag handler so preview users can physically drag pages left/right
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    let dragging = false;
-    let active = false;
-    let startX = 0;
-    let startY = 0;
-    let lastX = 0;
-    let lastTime = 0;
-
-    const onDown = (e: MouseEvent) => {
-      if (isTurningRef.current || jumpOpen || e.button !== 0) return;
-      const el = stageRef.current as unknown as HTMLElement | null;
-      if (!el || !el.contains(e.target as Node)) return;
-      dragging = true;
-      active = false;
-      startX = e.clientX;
-      startY = e.clientY;
-      lastX = e.clientX;
-      lastTime = Date.now();
-    };
-
-    const onMove = (e: MouseEvent) => {
-      if (!dragging || isTurningRef.current) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      if (!active) {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-          active = true;
-        } else if (Math.abs(dy) > 14) {
-          dragging = false;
-          return;
-        } else {
-          return;
-        }
-      }
-      e.preventDefault();
-      const cur = pageRef.current;
-      const dir: 1 | -1 = dx < 0 ? 1 : -1;
-      const atEdge = (cur <= 1 && dir === -1) || (cur >= 604 && dir === 1);
-      setActiveTurnDirection(atEdge ? null : dir);
-      dragX.setValue(atEdge ? dx * 0.22 : dx);
-      lastX = e.clientX;
-      lastTime = Date.now();
-    };
-
-    const onUp = (e: MouseEvent) => {
-      if (!dragging) return;
-      dragging = false;
-      if (!active || isTurningRef.current) return;
-      active = false;
-      const dx = e.clientX - startX;
-      const dt = Math.max(16, Date.now() - lastTime);
-      const vx = (e.clientX - lastX) / dt;
-      if (dx < -55 || vx < -0.35) {
-        commitPageTurn(1);
-      } else if (dx > 55 || vx > 0.35) {
-        commitPageTurn(-1);
-      } else {
-        snapBack();
-      }
-    };
-
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [commitPageTurn, dragX, jumpOpen, setActiveTurnDirection, snapBack]);
-
-  // Smooth physical book leaf interpolations (rock-steady frame, zero pulse)
-  const wAnim = Math.max(320, stageWidth);
-
-  // Forward turn (turnDir === 1): current page peels off right -> left (0 -> -w)
-  const fwdRotateY = dragX.interpolate({
-    inputRange: [-wAnim, 0],
-    outputRange: ['-14deg', '0deg'],
-    extrapolate: 'clamp',
-  });
-  const fwdSheenOpacity = dragX.interpolate({
-    inputRange: [-wAnim, -wAnim * 0.5, 0],
-    outputRange: [0.1, 0.55, 0],
-    extrapolate: 'clamp',
-  });
-  const fwdEdgeShadowOpacity = dragX.interpolate({
-    inputRange: [-wAnim, -wAnim * 0.12, 0],
-    outputRange: [0.22, 0.58, 0],
-    extrapolate: 'clamp',
-  });
-  const fwdUnderShadowOpacity = dragX.interpolate({
-    inputRange: [-wAnim, 0],
-    outputRange: [0, 0.34],
-    extrapolate: 'clamp',
-  });
-
-  // Backward turn (turnDir === -1): previous page glides IN left -> right (-w -> 0)
-  const bwdTranslateX = useMemo(() => Animated.add(dragX, -wAnim), [dragX, wAnim]);
-  const bwdRotateY = dragX.interpolate({
-    inputRange: [0, wAnim],
-    outputRange: ['-14deg', '0deg'],
-    extrapolate: 'clamp',
-  });
-  const bwdSheenOpacity = dragX.interpolate({
-    inputRange: [0, wAnim * 0.5, wAnim],
-    outputRange: [0.1, 0.55, 0],
-    extrapolate: 'clamp',
-  });
-  const bwdEdgeShadowOpacity = dragX.interpolate({
-    inputRange: [0, wAnim * 0.85, wAnim],
-    outputRange: [0.58, 0.42, 0],
-    extrapolate: 'clamp',
-  });
-  const bwdUnderShadowOpacity = dragX.interpolate({
-    inputRange: [0, wAnim],
-    outputRange: [0, 0.34],
-    extrapolate: 'clamp',
-  });
-
-  const handleSaveCurrentPara = async () => {
+  const handleSaveCurrentPara = useCallback(async () => {
     if (Platform.OS === 'web') {
       onOpenDownloads();
       return;
@@ -464,208 +734,129 @@ export function MushafReaderView({
         (done, total) => setParaProgress({ done, total }),
         cancelRef.current
       );
-      setPageSavedFlag(isMadinahPageDownloaded(page));
+      setPageSavedFlag(isMadinahPageDownloaded(slotsRef.current[activeSlotRef.current]));
     } finally {
       setSavingPara(false);
     }
-  };
+  }, [onOpenDownloads, savingPara, currentJuzInfo]);
+
+  const handleImgLoadStart = useCallback((pageNum: number) => {
+    if (pageNum === slotsRef.current[activeSlotRef.current] && !loadedPagesRef.current.has(pageNum)) {
+      setImgLoading(true);
+    }
+  }, []);
+
+  const handleImgLoadSuccess = useCallback((pageNum: number) => {
+    loadedPagesRef.current.add(pageNum);
+    if (pageNum === slotsRef.current[activeSlotRef.current]) {
+      setImgLoading(false);
+    }
+  }, []);
+
+  const handleImgLoadEnd = useCallback((pageNum: number) => {
+    if (pageNum === slotsRef.current[activeSlotRef.current]) {
+      setImgLoading(false);
+    }
+  }, []);
+
+  const handleImgLoadError = useCallback((pageNum: number) => {
+    if (pageNum === slotsRef.current[activeSlotRef.current]) {
+      setImgLoading(false);
+      setImgError(true);
+    }
+  }, []);
 
   const paperBg = edition === 'madinah' ? '#FAF4E4' : palette.paperBg;
   const inkColor = edition === 'madinah' ? '#13241D' : palette.arabicColor;
+  const isPaperDark =
+    edition === 'hafezi' &&
+    (settings.readingTheme === 'amoled' ||
+      (settings.readingTheme !== 'sepia' && isDark));
 
-  // Renders the complete ornate 4-sided gold double-bordered Mushaf page for ANY page number
-  const renderSinglePageSheet = (targetPage: number, isUnderLayer: boolean) => {
-    const pJuz = getJuzForPage(targetPage);
-    const pJuzInfo = JUZ_LIST.find((j) => j.juz === pJuz) ?? JUZ_LIST[0];
-    const pData = edition === 'hafezi' ? getMushafPageAyahs(targetPage) : null;
-    const isTargetSaved =
-      edition === 'madinah' ? isMadinahPageDownloaded(targetPage) : true;
+  // Active page stays on top and peels away in BOTH directions; otherSlot stays revealed underneath
+  const topSlot: 0 | 1 = activeSlot;
+  let clipLeft = 0;
+  let clipWidth = stageSize.width;
+  let innerShiftX = 0;
+  if (curlMode === 'forward') {
+    clipLeft = 0;
+    clipWidth = Math.max(0, Math.min(stageSize.width, stageSize.width * (1 - curlProgress)));
+    innerShiftX = 0;
+  } else if (curlMode === 'backward') {
+    clipLeft = Math.max(0, Math.min(stageSize.width, stageSize.width * curlProgress));
+    clipWidth = Math.max(0, stageSize.width - clipLeft);
+    innerShiftX = -clipLeft;
+  }
+
+  const renderSlot = (slotIndex: 0 | 1) => {
+    const isTop = slotIndex === topSlot;
+    const isCurlingTop = curlMode !== 'idle' && isTop;
+    const targetPage = slots[slotIndex];
+    const isInteractive = slotIndex === activeSlot && curlMode === 'idle';
 
     return (
       <View
+        key={`slot-${slotIndex}`}
+        pointerEvents={isInteractive ? 'auto' : 'none'}
         style={[
-          styles.pageOuterFrame,
-          { backgroundColor: paperBg, borderColor: colors.gold },
+          styles.slotClipWrap,
+          {
+            zIndex: isTop ? 2 : 1,
+            left: isCurlingTop ? clipLeft : 0,
+            width: isCurlingTop ? clipWidth : stageSize.width,
+            height: stageSize.height,
+            opacity: curlMode === 'idle' && !isTop ? 0 : 1,
+          },
         ]}>
-        {/* Ornate 4 corner accents inside outer border */}
-        <View style={[styles.cornerTick, styles.cornerTL, { borderColor: colors.gold }]} />
-        <View style={[styles.cornerTick, styles.cornerTR, { borderColor: colors.gold }]} />
-        <View style={[styles.cornerTick, styles.cornerBL, { borderColor: colors.gold }]} />
-        <View style={[styles.cornerTick, styles.cornerBR, { borderColor: colors.gold }]} />
-
-        <View style={[styles.pageInnerFrame, { borderColor: colors.goldBorder }]}>
-          {edition === 'hafezi' ? (
-            <>
-              <View style={styles.pageMetaHeader}>
-                <Text style={[styles.pageMetaText, { color: colors.gold }]}>
-                  الجزء {toArabicDigits(pJuz)} • {pJuzInfo.nameEn}
-                </Text>
-                <Text style={[styles.pageMetaText, { color: colors.textMuted }]}>
-                  Indo-Pak 15L
-                </Text>
-              </View>
-
-              <ScrollView
-                style={styles.hafeziScrollView}
-                scrollEnabled={!isUnderLayer}
-                nestedScrollEnabled
-                overScrollMode="always"
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={[styles.hafeziScroll, { flexGrow: 1 }]}>
-                {pData?.groups.map((group) => (
-                  <View key={`${targetPage}-${group.surahNumber}`} style={styles.surahBlock}>
-                    {group.isSurahStart ? (
-                      <View
-                        style={[
-                          styles.surahHeaderBanner,
-                          {
-                            backgroundColor: colors.goldSoft,
-                            borderColor: colors.goldBorder,
-                          },
-                        ]}>
-                        <Text style={[styles.surahHeaderAr, { color: colors.gold }]}>
-                          {group.surahName}
-                        </Text>
-                        <Text style={[styles.surahHeaderEn, { color: colors.textSecondary }]}>
-                          {group.surahNumber}. {group.surahEnglishName} • {group.revelationType}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    {group.isSurahStart && group.surahNumber !== 1 && group.surahNumber !== 9 ? (
-                      <Text style={[styles.bismillah, { color: colors.primary }]}>
-                        بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ
-                      </Text>
-                    ) : null}
-
-                    <Text
-                      style={[
-                        styles.hafeziParagraph,
-                        {
-                          color: inkColor,
-                          fontSize,
-                          lineHeight: Math.round(fontSize * 1.92),
-                        },
-                      ]}>
-                      {group.ayahs.map((a) => (
-                        <Text key={a.number}>
-                          {a.arabicIndoPak || a.arabic}{' '}
-                          <Text style={[styles.ayahRosette, { color: colors.gold }]}>
-                            {'\uFD3F'}
-                            {toArabicDigits(a.numberInSurah)}
-                            {'\uFD3E'}{' '}
-                          </Text>
-                        </Text>
-                      ))}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
-
-              <View style={styles.pageMetaFooter}>
-                <Text style={[styles.pageNumText, { color: colors.gold }]}>
-                  صفحة {toArabicDigits(targetPage)} • {targetPage} / 604
-                </Text>
-                <Text style={[styles.swipeHint, { color: colors.textMuted }]}>
-                  Drag or swipe to flip page
-                </Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.madinahMetaRow}>
-                <Text style={styles.madinahMetaText}>
-                  Madinah Mushaf • Para {pJuz}
-                </Text>
-                <Text style={styles.madinahMetaText}>Page {targetPage} / 604</Text>
-              </View>
-
-              <View style={styles.madinahImageWrap}>
-                {!isUnderLayer &&
-                imgLoading &&
-                !imgError &&
-                !loadedPagesRef.current.has(targetPage) ? (
-                  <View style={styles.madinahLoader}>
-                    <ActivityIndicator size="large" color="#064E3B" />
-                    <Text style={styles.madinahLoaderText}>Loading page {targetPage}...</Text>
-                  </View>
-                ) : null}
-
-                {!isUnderLayer && imgError ? (
-                  <View style={styles.madinahErrorBox}>
-                    <Ionicons name="cloud-offline-outline" size={38} color="#064E3B" />
-                    <Text style={styles.madinahErrorTitle}>
-                      Page {targetPage} not downloaded
-                    </Text>
-                    <Text style={styles.madinahErrorSub}>
-                      Connect to internet or save Para {pJuz} for offline reading. You can
-                      also read Hafezi 15L anytime offline!
-                    </Text>
-                    <Pressable onPress={handleSaveCurrentPara} style={styles.madinahRetryBtn}>
-                      <Text style={styles.madinahRetryText}>
-                        Save Para {pJuz} Offline
-                      </Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <Image
-                    key={`madinah-${targetPage}`}
-                    source={{ uri: getMadinahPageUri(targetPage) }}
-                    style={styles.madinahImage}
-                    resizeMode="contain"
-                    onLoadStart={
-                      isUnderLayer
-                        ? undefined
-                        : () => {
-                            if (!loadedPagesRef.current.has(targetPage)) {
-                              setImgLoading(true);
-                            }
-                          }
-                    }
-                    onLoad={() => {
-                      loadedPagesRef.current.add(targetPage);
-                      if (!isUnderLayer) setImgLoading(false);
-                    }}
-                    onLoadEnd={
-                      isUnderLayer
-                        ? undefined
-                        : () => {
-                            setImgLoading(false);
-                          }
-                    }
-                    onError={
-                      isUnderLayer
-                        ? undefined
-                        : () => {
-                            setImgLoading(false);
-                            setImgError(true);
-                          }
-                    }
-                  />
-                )}
-              </View>
-
-              <Text style={styles.madinahSwipeHint}>Drag or swipe to flip page</Text>
-            </>
-          )}
+        <View
+          style={{
+            width: stageSize.width,
+            height: stageSize.height,
+            transform: [{ translateX: isCurlingTop ? innerShiftX : 0 }],
+          }}>
+          <MushafPageSheet
+            targetPage={targetPage}
+            edition={edition}
+            fontSize={fontSize}
+            paperBg={paperBg}
+            inkColor={inkColor}
+            goldColor={colors.gold}
+            goldBorder={colors.goldBorder}
+            goldSoft={colors.goldSoft}
+            primaryColor={colors.primary}
+            textSecondary={colors.textSecondary}
+            textMuted={colors.textMuted}
+            isInteractive={isInteractive}
+            sheetWidth={stageSize.width}
+            sheetHeight={stageSize.height}
+            imgLoading={imgLoading}
+            imgError={imgError}
+            isPageLoaded={loadedPagesRef.current.has(targetPage)}
+            onLoadStart={handleImgLoadStart}
+            onLoadSuccess={handleImgLoadSuccess}
+            onLoadEnd={handleImgLoadEnd}
+            onLoadError={handleImgLoadError}
+            onSavePara={handleSaveCurrentPara}
+          />
         </View>
       </View>
     );
   };
 
-  const adjacentPageNum =
-    turnDir !== null ? Math.max(1, Math.min(604, page + turnDir)) : null;
-  const isTurningForward = turnDir === 1 && adjacentPageNum !== null && adjacentPageNum !== page;
-  const isTurningBackward = turnDir === -1 && adjacentPageNum !== null && adjacentPageNum !== page;
-
   const renderMushafPageSurface = () => (
     <View
       ref={stageRef}
       onLayout={(e) => {
-        const measured = Math.round(e.nativeEvent.layout.width);
-        if (measured > 100 && measured !== stageWidth) {
-          setStageWidth(measured);
-          widthRef.current = measured;
+        const w = Math.round(e.nativeEvent.layout.width);
+        const h = Math.round(e.nativeEvent.layout.height);
+        if (
+          w > 100 &&
+          h > 100 &&
+          (Math.abs(w - stageSize.width) > 1 || Math.abs(h - stageSize.height) > 1)
+        ) {
+          const next = { width: w, height: h };
+          stageSizeRef.current = next;
+          setStageSize(next);
         }
       }}
       style={[
@@ -675,130 +866,26 @@ export function MushafReaderView({
           : null,
       ]}
       {...panResponder.panHandlers}>
-      {isTurningForward ? (
-        <>
-          {/* Rock-steady under-layer: next page revealed underneath */}
-          <View pointerEvents="none" style={styles.underSheetWrap}>
-            {renderSinglePageSheet(adjacentPageNum!, true)}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                styles.underDimOverlay,
-                { opacity: fwdUnderShadowOpacity },
-              ]}
-            />
-          </View>
+      {/* Permanent 2-slot ping-pong layers — never unmounted, zero flicker */}
+      {renderSlot(0)}
+      {renderSlot(1)}
 
-          {/* Moving top physical leaf: current page peels smoothly right -> left */}
-          <Animated.View
-            style={[
-              styles.topSheetWrap,
-              {
-                transform: [
-                  { perspective: 1600 },
-                  { translateX: dragX },
-                  { rotateY: fwdRotateY },
-                ],
-              },
-            ]}>
-            {renderSinglePageSheet(page, false)}
-
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.sheetOverlay, { opacity: fwdSheenOpacity }]}>
-              <LinearGradient
-                colors={[
-                  'rgba(0,0,0,0.06)',
-                  'rgba(255,248,220,0.22)',
-                  'rgba(0,0,0,0)',
-                  'rgba(0,0,0,0.18)',
-                ]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                locations={[0, 0.25, 0.72, 1]}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.edgeShadowRight, { opacity: fwdEdgeShadowOpacity }]}>
-              <LinearGradient
-                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.52)']}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-          </Animated.View>
-        </>
-      ) : isTurningBackward ? (
-        <>
-          {/* Rock-steady base layer: current page softly shaded as previous page lands over it */}
-          <View pointerEvents="none" style={styles.underSheetWrap}>
-            {renderSinglePageSheet(page, false)}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                styles.underDimOverlay,
-                { opacity: bwdUnderShadowOpacity },
-              ]}
-            />
-          </View>
-
-          {/* Incoming physical leaf: previous page glides smoothly IN left -> right */}
-          <Animated.View
-            style={[
-              styles.topSheetWrap,
-              {
-                transform: [
-                  { perspective: 1600 },
-                  { translateX: bwdTranslateX },
-                  { rotateY: bwdRotateY },
-                ],
-              },
-            ]}>
-            {renderSinglePageSheet(adjacentPageNum!, true)}
-
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.sheetOverlay, { opacity: bwdSheenOpacity }]}>
-              <LinearGradient
-                colors={[
-                  'rgba(0,0,0,0.06)',
-                  'rgba(255,248,220,0.22)',
-                  'rgba(0,0,0,0)',
-                  'rgba(0,0,0,0.18)',
-                ]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                locations={[0, 0.25, 0.72, 1]}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.edgeShadowRight, { opacity: bwdEdgeShadowOpacity }]}>
-              <LinearGradient
-                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.52)']}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-          </Animated.View>
-        </>
-      ) : (
-        /* Resting rock-steady single sheet (zero perspective or extra layer overhead) */
-        <View style={styles.topSheetWrap}>
-          {renderSinglePageSheet(page, false)}
+      {/* Tapered cylindrical paper corner-curl overlay above both slots */}
+      {curlMode !== 'idle' ? (
+        <View style={styles.curlOverlayWrap} pointerEvents="none">
+          <PageCurlOverlay
+            width={stageSize.width}
+            height={stageSize.height}
+            progress={curlProgress}
+            isDark={isPaperDark}
+            direction={curlMode === 'backward' ? 'ltr' : 'rtl'}
+          />
         </View>
-      )}
+      ) : null}
     </View>
   );
 
-  const renderControlBar = (isFullscreen: boolean) => (
+  const renderControlBar = (fullscreen: boolean) => (
     <View
       style={[
         styles.controlBar,
@@ -869,7 +956,7 @@ export function MushafReaderView({
                 </Text>
               </Pressable>
             )}
-            {!isFullscreen ? (
+            {!fullscreen ? (
               <Pressable
                 onPress={onOpenDownloads}
                 style={[styles.zoomBtn, { backgroundColor: colors.surfaceElevated }]}>
@@ -879,10 +966,9 @@ export function MushafReaderView({
           </>
         )}
 
-        {/* Toggle Fullscreen Read / Exit Mode */}
         <Pressable
           onPress={() => {
-            if (isFullscreen) {
+            if (fullscreen) {
               onExitFullscreen?.();
             } else {
               router.push({ pathname: '/mushaf-read', params: { edition } });
@@ -890,20 +976,20 @@ export function MushafReaderView({
           }}
           accessibilityRole="button"
           accessibilityLabel={
-            isFullscreen ? 'Exit fullscreen Read mode' : 'Enter fullscreen Read mode'
+            fullscreen ? 'Exit fullscreen Read mode' : 'Enter fullscreen Read mode'
           }
           style={[
             styles.readBtn,
-            { backgroundColor: isFullscreen ? colors.surfaceElevated : colors.primary },
-            isFullscreen && { borderWidth: 1, borderColor: colors.goldBorder },
+            { backgroundColor: fullscreen ? colors.surfaceElevated : colors.primary },
+            fullscreen && { borderWidth: 1, borderColor: colors.goldBorder },
           ]}>
           <Ionicons
-            name={isFullscreen ? 'contract-outline' : 'expand-outline'}
+            name={fullscreen ? 'contract-outline' : 'expand-outline'}
             size={13}
-            color={isFullscreen ? colors.gold : colors.goldBright}
+            color={fullscreen ? colors.gold : colors.goldBright}
           />
-          <Text style={[styles.readBtnText, isFullscreen && { color: colors.text }]}>
-            {isFullscreen ? 'Exit' : 'Read'}
+          <Text style={[styles.readBtnText, fullscreen && { color: colors.text }]}>
+            {fullscreen ? 'Exit' : 'Read'}
           </Text>
         </Pressable>
       </View>
@@ -1083,13 +1169,8 @@ export function MushafReaderView({
 
   return (
     <View style={styles.root}>
-      {/* Compact Top Control Bar */}
       {renderControlBar(isFullscreen)}
-
-      {/* Main Two-Layer Physical Swipeable Mushaf Page */}
       {renderMushafPageSurface()}
-
-      {/* Para / Surah / Page Jumper Modal */}
       <Modal
         visible={jumpOpen}
         animationType="slide"
@@ -1183,50 +1264,24 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
     position: 'relative',
-  },
-  underSheetWrap: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: Radii.xl,
-    overflow: 'hidden',
-  },
-  underDimOverlay: {
-    backgroundColor: '#000000',
     borderRadius: Radii.xl,
   },
-  topSheetWrap: {
-    flex: 1,
-    borderRadius: Radii.xl,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    elevation: 10,
-  },
-  sheetOverlay: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: Radii.xl,
-  },
-  edgeShadowRight: {
+  slotClipWrap: {
     position: 'absolute',
     top: 0,
-    bottom: 0,
-    right: 0,
-    width: 28,
-  },
-  edgeShadowLeft: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
     left: 0,
-    width: 28,
+    overflow: 'hidden',
+  },
+  curlOverlayWrap: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 4,
+    overflow: 'hidden',
+    borderRadius: Radii.xl,
   },
   pageOuterFrame: {
-    flex: 1,
     borderRadius: Radii.xl,
     borderWidth: 1.5,
     padding: 5,
-    marginVertical: 1,
     position: 'relative',
   },
   cornerTick: {
@@ -1404,15 +1459,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#5A7369',
     paddingTop: 2,
-  },
-  fullscreenRoot: {
-    flex: 1,
-    paddingHorizontal: Spacing.md,
-    paddingBottom: 6,
-    gap: 8,
-  },
-  fullscreenPageWrap: {
-    flex: 1,
   },
   modalHeader: {
     flexDirection: 'row',
