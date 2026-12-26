@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +24,11 @@ import { useAppTheme } from '@/src/context/ThemeContext';
 import { RECITERS } from '@/src/data/audioCatalog';
 import { getSurahMeta } from '@/src/data/surahs';
 import { fetchSurahDetail } from '@/src/services/quranService';
+import {
+  downloadSurahAudio,
+  isSurahAudioOffline,
+  type OfflineAudioStatus,
+} from '@/src/services/offlineMediaService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type { AyahItem, SurahDetail } from '@/src/types';
 
@@ -49,6 +55,25 @@ export default function SurahReaderScreen() {
   const [error, setError] = useState<string | null>(null);
   const [copiedAyah, setCopiedAyah] = useState<number | null>(null);
   const [showReciters, setShowReciters] = useState(false);
+  const [audioOfflineStatus, setAudioOfflineStatus] = useState<OfflineAudioStatus>('online');
+  const [downloadingAudio, setDownloadingAudio] = useState(false);
+
+  useEffect(() => {
+    setAudioOfflineStatus(isSurahAudioOffline(settings.defaultReciter, surahNumber));
+  }, [settings.defaultReciter, surahNumber]);
+
+  const handleSaveAudio = async () => {
+    if (Platform.OS === 'web' || downloadingAudio || audioOfflineStatus !== 'online') return;
+    setDownloadingAudio(true);
+    try {
+      const ok = await downloadSurahAudio(settings.defaultReciter, surahNumber);
+      if (ok) {
+        setAudioOfflineStatus('downloaded');
+      }
+    } finally {
+      setDownloadingAudio(false);
+    }
+  };
 
   const flatListRef = useRef<FlatList<AyahItem> | null>(null);
 
@@ -187,6 +212,33 @@ export default function SurahReaderScreen() {
             Qari
           </Text>
         </Pressable>
+
+        {audioOfflineStatus !== 'online' ? (
+          <View
+            style={[
+              styles.toolChip,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+            ]}>
+            <Ionicons name="checkmark-circle" size={13} color={colors.primary} />
+            <Text style={[styles.toolChipText, { color: colors.primary }]}>
+              {audioOfflineStatus === 'inbuilt' ? 'Offline' : 'Saved'}
+            </Text>
+          </View>
+        ) : Platform.OS !== 'web' ? (
+          <Pressable
+            onPress={handleSaveAudio}
+            disabled={downloadingAudio}
+            style={[
+              styles.toolChip,
+              { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+            ]}>
+            {downloadingAudio ? (
+              <ActivityIndicator size="small" color={colors.gold} />
+            ) : (
+              <Ionicons name="download-outline" size={14} color={colors.gold} />
+            )}
+          </Pressable>
+        ) : null}
 
         <Pressable
           onPress={() => setShowTranslation(!settings.showTranslation)}

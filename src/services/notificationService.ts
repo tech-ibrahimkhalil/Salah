@@ -7,7 +7,22 @@ import type { AppSettings, FardPrayerName, MuezzinId } from '@/src/types';
 
 export const ADHAN_CHANNEL_MAKKAH = 'adhan-makkah';
 export const ADHAN_CHANNEL_MADINAH = 'adhan-madinah';
+export const ADHAN_CHANNEL_ALAQSA = 'adhan-alaqsa';
+export const ADHAN_CHANNEL_ALAFASY = 'adhan-alafasy';
 export const VIBRATE_CHANNEL = 'prayer-vibrate';
+
+function getAdhanChannelId(muezzinId: MuezzinId): string {
+  switch (muezzinId) {
+    case 'madinah':
+      return ADHAN_CHANNEL_MADINAH;
+    case 'alaqsa':
+      return ADHAN_CHANNEL_ALAQSA;
+    case 'alafasy':
+      return ADHAN_CHANNEL_ALAFASY;
+    default:
+      return ADHAN_CHANNEL_MAKKAH;
+  }
+}
 
 const FARD_PRAYERS: FardPrayerName[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
@@ -49,6 +64,26 @@ export async function ensureNotificationChannels(): Promise<void> {
       name: 'Adhan Alerts (Madinah)',
       importance: Notifications.AndroidImportance.MAX,
       sound: 'adhan_madinah.mp3',
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: '#C49A22',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(ADHAN_CHANNEL_ALAQSA, {
+      name: 'Adhan Alerts (Al-Aqsa)',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'adhan_alaqsa.mp3',
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: '#C49A22',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+    });
+
+    await Notifications.setNotificationChannelAsync(ADHAN_CHANNEL_ALAFASY, {
+      name: 'Adhan Alerts (Alafasy)',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'adhan_alafasy.mp3',
       vibrationPattern: [0, 300, 200, 300],
       lightColor: '#C49A22',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -105,10 +140,7 @@ export async function scheduleWeeklyAdhanNotifications(
     await Notifications.cancelAllScheduledNotificationsAsync();
 
     const muezzin = getMuezzin(settings.muezzin);
-    const channelId =
-      settings.muezzin === 'madinah' || settings.muezzin === 'alafasy'
-        ? ADHAN_CHANNEL_MADINAH
-        : ADHAN_CHANNEL_MAKKAH;
+    const channelId = getAdhanChannelId(settings.muezzin);
 
     const now = new Date();
     let scheduled = 0;
@@ -176,10 +208,7 @@ export async function scheduleTestAdhanNotification(muezzinId: MuezzinId): Promi
     if (!granted) return false;
 
     const muezzin = getMuezzin(muezzinId);
-    const channelId =
-      muezzinId === 'madinah' || muezzinId === 'alafasy'
-        ? ADHAN_CHANNEL_MADINAH
-        : ADHAN_CHANNEL_MAKKAH;
+    const channelId = getAdhanChannelId(muezzinId);
 
     await Notifications.scheduleNotificationAsync({
       identifier: `salah-test-${Date.now()}`,

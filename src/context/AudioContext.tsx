@@ -16,6 +16,7 @@ import {
   getVerseAudioUrl,
 } from '@/src/data/audioCatalog';
 import { getSurahMeta } from '@/src/data/surahs';
+import { getLocalSurahAudioSource } from '@/src/services/offlineMediaService';
 import { stopSpeaking } from '@/src/services/speechService';
 import type { MuezzinId, ReciterId } from '@/src/types';
 
@@ -394,7 +395,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       setQuranTrack(track);
       setCurrentTime(0);
       setDuration(0);
-      quranAdapterRef.current?.play(getSurahAudioUrl(reciterId, surahNumber));
+      const localSource = getLocalSurahAudioSource(reciterId, surahNumber);
+      quranAdapterRef.current?.play(localSource ?? getSurahAudioUrl(reciterId, surahNumber));
     },
     [stopAdhan]
   );

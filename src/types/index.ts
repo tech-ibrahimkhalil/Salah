@@ -108,6 +108,7 @@ export interface AyahItem {
   number: number; // global ayah number 1..6236
   numberInSurah: number;
   arabic: string;
+  arabicIndoPak?: string;
   translation: string;
   translationBn?: string;
   juz: number;

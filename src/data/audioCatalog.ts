@@ -22,14 +22,16 @@ export const MUEZZINS: MuezzinInfo[] = [
     name: 'Al-Aqsa',
     origin: 'Masjid al-Aqsa, Jerusalem',
     streamUrl: 'https://www.islamcan.com/audio/adhan/azan3.mp3',
-    iosSoundFile: 'adhan_makkah.mp3',
+    localAsset: require('../../assets/sounds/adhan_alaqsa.mp3'),
+    iosSoundFile: 'adhan_alaqsa.mp3',
   },
   {
     id: 'alafasy',
     name: 'Mishary Alafasy',
     origin: 'Kuwait Grand Mosque',
     streamUrl: 'https://www.islamcan.com/audio/adhan/azan21.mp3',
-    iosSoundFile: 'adhan_madinah.mp3',
+    localAsset: require('../../assets/sounds/adhan_alafasy.mp3'),
+    iosSoundFile: 'adhan_alafasy.mp3',
   },
 ];
 

@@ -1,104 +1,174 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { OFFLINE_SURAHS } from '@/src/data/offlineSurahs';
-import type { SurahDetail } from '@/src/types';
+import rawQuranData from '@/src/data/fullQuran.json';
+import { JUZ_LIST } from '@/src/data/juzIndex';
+import { getSurahMeta, SURAHS } from '@/src/data/surahs';
+import type { AyahItem, SurahDetail } from '@/src/types';
 
 const CACHE_PREFIX = '@noor_salah_surah_v2_';
 
+// Tuple format: [globalNum, numInSurah, juz, page, uthmani, indopak, en, bn]
+type CompactAyahRow = [number, number, number, number, string, string, string, string];
+
+const FULL_SURAHS_MAP = (rawQuranData as unknown as { surahs: Record<string, CompactAyahRow[]> }).surahs;
+
+export interface MushafPageGroup {
+  surahNumber: number;
+  surahName: string;
+  surahEnglishName: string;
+  revelationType: 'Meccan' | 'Medinan';
+  isSurahStart: boolean;
+  ayahs: AyahItem[];
+}
+
+export interface MushafPageData {
+  page: number;
+  juz: number;
+  groups: MushafPageGroup[];
+}
+
+let pageIndexCache: Map<number, MushafPageData> | null = null;
+let surahFirstPageCache: Map<number, number> | null = null;
+
+function mapRowToAyah(row: CompactAyahRow): AyahItem {
+  return {
+    number: row[0],
+    numberInSurah: row[1],
+    juz: row[2],
+    page: row[3],
+    arabic: row[4],
+    arabicIndoPak: row[5],
+    translation: row[6],
+    translationBn: row[7],
+  };
+}
+
+function ensurePageIndex(): {
+  pages: Map<number, MushafPageData>;
+  surahFirstPage: Map<number, number>;
+} {
+  if (pageIndexCache && surahFirstPageCache) {
+    return { pages: pageIndexCache, surahFirstPage: surahFirstPageCache };
+  }
+
+  const pages = new Map<number, MushafPageData>();
+  const surahFirstPage = new Map<number, number>();
+
+  for (const meta of SURAHS) {
+    const rows = FULL_SURAHS_MAP[String(meta.number)] ?? [];
+    for (let i = 0; i < rows.length; i++) {
+      const ayah = mapRowToAyah(rows[i]);
+      if (i === 0) {
+        surahFirstPage.set(meta.number, ayah.page);
+      }
+
+      let pData = pages.get(ayah.page);
+      if (!pData) {
+        pData = {
+          page: ayah.page,
+          juz: ayah.juz,
+          groups: [],
+        };
+        pages.set(ayah.page, pData);
+      }
+
+      const lastGroup = pData.groups[pData.groups.length - 1];
+      if (lastGroup && lastGroup.surahNumber === meta.number) {
+        lastGroup.ayahs.push(ayah);
+      } else {
+        pData.groups.push({
+          surahNumber: meta.number,
+          surahName: meta.name,
+          surahEnglishName: meta.englishName,
+          revelationType: meta.revelationType,
+          isSurahStart: ayah.numberInSurah === 1,
+          ayahs: [ayah],
+        });
+      }
+    }
+  }
+
+  pageIndexCache = pages;
+  surahFirstPageCache = surahFirstPage;
+  return { pages, surahFirstPage };
+}
+
+export function getBundledSurahDetail(surahNumber: number): SurahDetail | null {
+  const meta = getSurahMeta(surahNumber);
+  const rows = FULL_SURAHS_MAP[String(surahNumber)];
+  if (!meta || !rows || rows.length === 0) return null;
+
+  return {
+    number: meta.number,
+    name: meta.name,
+    englishName: meta.englishName,
+    englishNameTranslation: meta.englishNameTranslation,
+    revelationType: meta.revelationType,
+    numberOfAyahs: meta.numberOfAyahs,
+    ayahs: rows.map(mapRowToAyah),
+  };
+}
+
+/**
+ * Returns complete Surah detail instantaneously from bundled offline Quran data
+ * (Uthmani Arabic + Indo-Pak Script + English Sahih + Bangla Muhiuddin Khan).
+ */
 export async function fetchSurahDetail(surahNumber: number): Promise<{
   surah: SurahDetail;
   source: 'cache' | 'network' | 'offline';
 }> {
-  const cacheKey = `${CACHE_PREFIX}${surahNumber}`;
-
-  // 1. Check AsyncStorage cache first for instant load & offline support
-  try {
-    const cached = await AsyncStorage.getItem(cacheKey);
-    if (cached) {
-      const parsed = JSON.parse(cached) as SurahDetail;
-      if (
-        parsed &&
-        Array.isArray(parsed.ayahs) &&
-        parsed.ayahs.length > 0 &&
-        typeof parsed.ayahs[0].translationBn === 'string'
-      ) {
-        return { surah: parsed, source: 'cache' };
-      }
-    }
-  } catch {
-    // Continue to network fetch
+  const bundled = getBundledSurahDetail(surahNumber);
+  if (bundled) {
+    return { surah: bundled, source: 'offline' };
   }
+  throw new Error(`Surah ${surahNumber} not found in bundled Quran data.`);
+}
 
-  // 2. Fetch Arabic Uthmani + Sahih International English + Muhiuddin Khan Bangla
-  try {
-    const response = await fetch(
-      `https://api.alquran.cloud/v1/surah/${surahNumber}/editions/quran-uthmani,en.sahih,bn.bengali`
-    );
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+export function getMushafPageAyahs(pageNumber: number): MushafPageData {
+  const clamped = Math.max(1, Math.min(604, Math.round(pageNumber)));
+  const { pages } = ensurePageIndex();
+  return (
+    pages.get(clamped) ?? {
+      page: clamped,
+      juz: 1,
+      groups: [],
     }
-    const json = await response.json();
-    if (json?.code === 200 && Array.isArray(json?.data) && json.data.length >= 2) {
-      const ar = json.data[0];
-      const en = json.data[1];
-      const bn = json.data[2];
-      const detail: SurahDetail = {
-        number: ar.number,
-        name: ar.name,
-        englishName: ar.englishName,
-        englishNameTranslation: ar.englishNameTranslation,
-        revelationType: ar.revelationType === 'Medinan' ? 'Medinan' : 'Meccan',
-        numberOfAyahs: ar.numberOfAyahs,
-        ayahs: ar.ayahs.map(
-          (
-            a: { number: number; numberInSurah: number; text: string; juz: number; page: number },
-            idx: number
-          ) => ({
-            number: a.number,
-            numberInSurah: a.numberInSurah,
-            arabic: a.text,
-            translation: en.ayahs?.[idx]?.text ?? '',
-            translationBn: bn?.ayahs?.[idx]?.text ?? '',
-            juz: a.juz,
-            page: a.page,
-          })
-        ),
-      };
+  );
+}
 
-      // Cache for future offline reading
-      try {
-        await AsyncStorage.setItem(cacheKey, JSON.stringify(detail));
-      } catch {
-        // Ignore storage quota errors
-      }
+export function getPageForSurah(surahNumber: number): number {
+  const { surahFirstPage } = ensurePageIndex();
+  return surahFirstPage.get(surahNumber) ?? 1;
+}
 
-      return { surah: detail, source: 'network' };
+export function getPageForJuz(juzNumber: number): number {
+  const info = JUZ_LIST.find((j) => j.juz === juzNumber);
+  return info?.startPage ?? 1;
+}
+
+export function getJuzForPage(pageNumber: number): number {
+  const clamped = Math.max(1, Math.min(604, Math.round(pageNumber)));
+  for (let i = JUZ_LIST.length - 1; i >= 0; i--) {
+    if (clamped >= JUZ_LIST[i].startPage) {
+      return JUZ_LIST[i].juz;
     }
-    throw new Error('Unexpected API response format');
-  } catch (err) {
-    // 3. Fallback to bundled offline surahs (1, 112, 113, 114)
-    const fallback = OFFLINE_SURAHS[surahNumber];
-    if (fallback) {
-      return { surah: fallback, source: 'offline' };
-    }
-    throw err;
   }
+  return 1;
 }
 
 export async function clearSurahCache(): Promise<number> {
-  const keys = await AsyncStorage.getAllKeys();
-  const surahKeys = keys.filter((k) => k.startsWith(CACHE_PREFIX));
-  if (surahKeys.length > 0) {
-    await AsyncStorage.multiRemove(surahKeys);
-  }
-  return surahKeys.length;
-}
-
-export async function getCachedSurahCount(): Promise<number> {
   try {
     const keys = await AsyncStorage.getAllKeys();
-    return keys.filter((k) => k.startsWith(CACHE_PREFIX)).length;
+    const surahKeys = keys.filter((k) => k.startsWith(CACHE_PREFIX));
+    if (surahKeys.length > 0) {
+      await AsyncStorage.multiRemove(surahKeys);
+    }
+    return surahKeys.length;
   } catch {
     return 0;
   }
+}
+
+export async function getCachedSurahCount(): Promise<number> {
+  return 114;
 }

@@ -51,7 +51,7 @@ jobs:
             TAG="v${APP_VER}"
           fi
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=salah-${TAG}.apk" >> "$GITHUB_OUTPUT"
+          echo "apk_name=salah-${TAG}-arm64.apk" >> "$GITHUB_OUTPUT"
           echo "Resolved release tag: ${TAG}"
 
       - name: Install dependencies
@@ -116,13 +116,28 @@ jobs:
             echo "::notice::ANDROID_KEYSTORE_BASE64 secrets not set — using Expo default signing for this build. Configure permanent keystore secrets before shipping updates to existing users."
           fi
 
-      - name: Tune Gradle JVM settings
+      - name: Configure 64-bit arm64-v8a & Gradle build settings
         shell: bash
         run: |
           if grep -q '^org\.gradle\.jvmargs=' android/gradle.properties; then
             sed -i 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
           else
             echo 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m' >> android/gradle.properties
+          fi
+          if grep -q '^reactNativeArchitectures=' android/gradle.properties; then
+            sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+          else
+            echo 'reactNativeArchitectures=arm64-v8a' >> android/gradle.properties
+          fi
+          if grep -q '^android\.enableMinifyInReleaseBuilds=' android/gradle.properties; then
+            sed -i 's/^android\.enableMinifyInReleaseBuilds=.*/android.enableMinifyInReleaseBuilds=true/' android/gradle.properties
+          else
+            echo 'android.enableMinifyInReleaseBuilds=true' >> android/gradle.properties
+          fi
+          if grep -q '^android\.enableShrinkResourcesInReleaseBuilds=' android/gradle.properties; then
+            sed -i 's/^android\.enableShrinkResourcesInReleaseBuilds=.*/android.enableShrinkResourcesInReleaseBuilds=true/' android/gradle.properties
+          else
+            echo 'android.enableShrinkResourcesInReleaseBuilds=true' >> android/gradle.properties
           fi
 
       - name: Build Android release APK
@@ -147,7 +162,7 @@ jobs:
               tagName: tag,
               version: pkg.version,
               releaseName: 'Salah ' + tag,
-              notes: 'Improved top camera-cutout safe area, seamless splash screen & larger app icon, rate-limit-free update checker, Permissions & Exact Alarm Check, and Free Non-Commercial License.',
+              notes: '64-bit arm64-v8a lightweight APK! 100% offline 114-Surah Quran (Uthmani + Indo-Pak + EN + Bangla), 604-page Hafezi 15L & Madinah HD Mushaf, all 4 Adhan voices inbuilt, 13 prayer Surahs inbuilt audio, and in-app Offline Library Download Manager.',
               publishedAt: new Date().toISOString(),
               htmlUrl: 'https://github.com/' + repo + '/releases/tag/' + tag,
               apkUrl: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + apkName,
@@ -178,9 +193,10 @@ jobs:
 
             ## Key Features
             - **5 Daily Prayer Times & Adhan**: Offline astronomical calculation (`adhan`), 11 methods, Hanafi/Shafi'i Asr, location picker, and per-waqt manual offset or fixed-time adjustment.
-            - **Adhan Alarm Scheduling**: Exact 7-day scheduling with selectable Muezzin voices (Makkah, Madinah, and more).
+            - **Adhan Alarm Scheduling**: Exact 7-day scheduling with all **4 Muezzin voices inbuilt offline** (Makkah, Madinah, Al-Aqsa, Mishary Alafasy).
             - **Permissions & Exact Alarm Check**: Settings card with 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
-            - **Holy Quran (Arabic, English & Bangla)**: Full 114 Surahs with Uthmani Arabic, Sahih International English, Muhiuddin Khan Bangla, offline starter Surahs, and audio recitation.
+            - **3-in-1 Holy Quran (100% Offline)**: Complete **114 Surahs (6,236 ayahs)** inbuilt with Uthmani Arabic, **Indo-Pak script**, Sahih International English & Muhiuddin Khan Bangla; **604-page Hafezi 15-Line Mushaf** (offline); **604-page Madinah HD Mushaf** (online + 1-tap Para/Full offline download); **13 prayer Surahs inbuilt audio** + Offline Download Manager for all 114 Surahs.
+            - **64-bit (`arm64-v8a`) Optimized APK**: Built exclusively for modern 64-bit Android phones with R8 shrinking for a much smaller download size.
             - **Duas & Azkar**: 33 curated Duas across 8 categories with transliteration, English/Bangla translation, favorites, repeat counter, and spoken audio.
             - **Illustrated Salah Guide & Prophetic Routine**: Daily Rakat chart, 13-step walkthrough with SVG postures, special prayers (Jumu'ah, Eid, Janazah, Istisqa, Eclipse, Istikhara, and more), and 24-hour Prophetic timeline.
             - **3D Qibla Compass, 3D Tasbih & Salah Tracker**: Live Qibla bearing/distance, 33-pearl Tasbih counter, calendar prayer logger, Qaza tracker, and Weekly/Monthly/Yearly analytics.

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Salah",
     "slug": "salah",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "salah",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.ibrahimkhalil.salah",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#0D352B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -69,7 +69,9 @@
           "color": "#064E3B",
           "sounds": [
             "./assets/sounds/adhan_makkah.mp3",
-            "./assets/sounds/adhan_madinah.mp3"
+            "./assets/sounds/adhan_madinah.mp3",
+            "./assets/sounds/adhan_alaqsa.mp3",
+            "./assets/sounds/adhan_alafasy.mp3"
           ]
         }
       ]
