@@ -84,14 +84,16 @@ jobs:
           const file = 'android/app/build.gradle';
           let src = fs.readFileSync(file, 'utf8');
 
-          const releaseSigningBlock = `        release {
-            if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
-                storeFile file(MYAPP_UPLOAD_STORE_FILE)
-                storePassword MYAPP_UPLOAD_STORE_PASSWORD
-                keyAlias MYAPP_UPLOAD_KEY_ALIAS
-                keyPassword MYAPP_UPLOAD_KEY_PASSWORD
-            }
-        }`;
+          const releaseSigningBlock = [
+            "        release {",
+            "            if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {",
+            "                storeFile file(MYAPP_UPLOAD_STORE_FILE)",
+            "                storePassword MYAPP_UPLOAD_STORE_PASSWORD",
+            "                keyAlias MYAPP_UPLOAD_KEY_ALIAS",
+            "                keyPassword MYAPP_UPLOAD_KEY_PASSWORD",
+            "            }",
+            "        }",
+          ].join('\n');
 
           if (!src.includes('MYAPP_UPLOAD_STORE_FILE')) {
             const signingAnchor = /signingConfigs\s*\{/;
