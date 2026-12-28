@@ -17,8 +17,11 @@ import {
 } from '@/src/data/audioCatalog';
 import { getSurahMeta } from '@/src/data/surahs';
 import { getLocalSurahAudioSource } from '@/src/services/offlineMediaService';
+import { stopNativeAdhan } from '@/src/services/nativeAdhanService';
 import { stopSpeaking } from '@/src/services/speechService';
-import type { AyahRepeatCount, MuezzinId, ReciterId, SleepTimerMode } from '@/src/types';
+import type { AyahRepeatCount, MuezzinId, PlaybackSpeed, ReciterId, SleepTimerMode } from '@/src/types';
+
+const SPEED_STEPS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5];
 
 export interface ActiveQuranTrack {
   mode: 'surah' | 'verse';
@@ -52,6 +55,7 @@ interface AudioContextValue {
   repeatIteration: number;
   sleepTimerMode: SleepTimerMode;
   sleepTimerRemainingSec: number | null;
+  playbackRate: PlaybackSpeed;
 
   // Adhan playback state
   activeAdhan: ActiveAdhanState | null;
@@ -62,6 +66,8 @@ interface AudioContextValue {
   setRepeatCount: (count: AyahRepeatCount) => void;
   cycleRepeatCount: () => void;
   setSleepTimer: (mode: SleepTimerMode) => void;
+  setPlaybackRate: (rate: PlaybackSpeed) => void;
+  cyclePlaybackRate: () => void;
   playSurah: (surahNumber: number, reciterId: ReciterId) => Promise<void>;
   playVerse: (
     surahNumber: number,
@@ -87,6 +93,7 @@ interface PlayerAdapter {
   pause: () => void;
   resume: () => void;
   stop: () => void;
+  setRate: (rate: number) => void;
   setOnStatus: (
     cb: (status: {
       playing: boolean;
@@ -102,6 +109,7 @@ interface PlayerAdapter {
 
 function createWebAdapter(): PlayerAdapter {
   let audio: HTMLAudioElement | null = null;
+  let currentRate = 1;
   let statusCb: ((s: {
     playing: boolean;
     loading: boolean;
@@ -149,6 +157,7 @@ function createWebAdapter(): PlayerAdapter {
       }
       audio = new Audio(src);
       audio.preload = 'auto';
+      audio.playbackRate = currentRate;
       emit({ playing: false, loading: true, error: null });
 
       audio.onwaiting = () => emit({ loading: true });
@@ -180,6 +189,14 @@ function createWebAdapter(): PlayerAdapter {
       cleanupAudio();
       emit({ playing: false, loading: false, error: null });
     },
+    setRate(rate) {
+      currentRate = rate;
+      if (audio) {
+        try {
+          audio.playbackRate = rate;
+        } catch {}
+      }
+    },
     setOnStatus(cb) {
       statusCb = cb;
     },
@@ -192,6 +209,7 @@ function createWebAdapter(): PlayerAdapter {
 
 function createNativeAdapter(): PlayerAdapter {
   let player: AudioPlayer | null = null;
+  let currentRate = 1;
   let subscription: { remove: () => void } | null = null;
   let statusCb: ((s: {
     playing: boolean;
@@ -237,6 +255,12 @@ function createNativeAdapter(): PlayerAdapter {
           didFinish: false,
           error: null,
         });
+        player.shouldCorrectPitch = true;
+        if (currentRate !== 1) {
+          try {
+            player.setPlaybackRate(currentRate);
+          } catch {}
+        }
         player.play();
       } catch (err) {
         statusCb?.({
@@ -270,6 +294,15 @@ function createNativeAdapter(): PlayerAdapter {
         error: null,
       });
     },
+    setRate(rate) {
+      currentRate = rate;
+      if (player) {
+        try {
+          player.shouldCorrectPitch = true;
+          player.setPlaybackRate(rate);
+        } catch {}
+      }
+    },
     setOnStatus(cb) {
       statusCb = cb;
     },
@@ -291,6 +324,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [repeatIteration, setRepeatIteration] = useState(1);
   const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
   const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null);
+  const [playbackRate, setPlaybackRateState] = useState<PlaybackSpeed>(1);
 
   const [activeAdhan, setActiveAdhan] = useState<ActiveAdhanState | null>(null);
   const [adhanPlaying, setAdhanPlaying] = useState(false);
@@ -308,6 +342,20 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   sleepTimerModeRef.current = sleepTimerMode;
   const sleepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopQuranRef = useRef<(() => void) | null>(null);
+  const playbackRateRef = useRef<PlaybackSpeed>(1);
+  playbackRateRef.current = playbackRate;
+
+  const setPlaybackRate = useCallback((rate: PlaybackSpeed) => {
+    playbackRateRef.current = rate;
+    setPlaybackRateState(rate);
+    quranAdapterRef.current?.setRate(rate);
+  }, []);
+
+  const cyclePlaybackRate = useCallback(() => {
+    const idx = SPEED_STEPS.indexOf(playbackRateRef.current);
+    const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+    setPlaybackRate(next);
+  }, [setPlaybackRate]);
 
   const clearSleepTimer = useCallback(() => {
     if (sleepIntervalRef.current !== null) {
@@ -482,6 +530,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
   const stopAdhan = useCallback(() => {
     adhanAdapterRef.current?.stop();
+    stopNativeAdhan().catch(() => {});
     setAdhanPlaying(false);
     setActiveAdhan(null);
     setPreviewMuezzinId(null);
@@ -664,12 +713,15 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       repeatIteration,
       sleepTimerMode,
       sleepTimerRemainingSec,
+      playbackRate,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
       setRepeatCount,
       cycleRepeatCount,
       setSleepTimer,
+      setPlaybackRate,
+      cyclePlaybackRate,
       playSurah,
       playVerse,
       togglePlayPause,
@@ -691,12 +743,15 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       repeatIteration,
       sleepTimerMode,
       sleepTimerRemainingSec,
+      playbackRate,
       activeAdhan,
       adhanPlaying,
       previewMuezzinId,
       setRepeatCount,
       cycleRepeatCount,
       setSleepTimer,
+      setPlaybackRate,
+      cyclePlaybackRate,
       playSurah,
       playVerse,
       togglePlayPause,

@@ -29,6 +29,8 @@ export function MiniAudioPlayer() {
     sleepTimerMode,
     sleepTimerRemainingSec,
     setSleepTimer,
+    playbackRate,
+    cyclePlaybackRate,
   } = useAudio();
   const { colors } = useAppTheme();
 
@@ -95,6 +97,17 @@ export function MiniAudioPlayer() {
         </Pressable>
 
         <View style={styles.controls}>
+          <Pressable
+            onPress={cyclePlaybackRate}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Change Tilawat playback speed"
+            style={[
+              styles.speedPill,
+              playbackRate !== 1 && styles.speedPillActive,
+            ]}>
+            <Text style={styles.speedPillText}>{playbackRate}×</Text>
+          </Pressable>
           <Pressable onPress={prevVerse} hitSlop={8} style={styles.ctrlBtn}>
             <Ionicons name="play-skip-back" size={18} color="#FAF6EE" />
           </Pressable>
@@ -192,7 +205,24 @@ const styles = StyleSheet.create({
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+  },
+  speedPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(242,214,123,0.45)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  speedPillActive: {
+    backgroundColor: 'rgba(242,214,123,0.22)',
+    borderColor: '#F2D67B',
+  },
+  speedPillText: {
+    fontFamily: Fonts.bold,
+    fontSize: 10,
+    color: '#F2D67B',
   },
   ctrlBtn: {
     padding: 4,

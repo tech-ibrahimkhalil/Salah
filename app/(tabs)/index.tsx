@@ -31,10 +31,12 @@ import {
   formatGregorianDate,
   getHijriDate,
 } from '@/src/services/hijriService';
+import { isNativeAdhanAvailable } from '@/src/services/nativeAdhanService';
 import {
   formatCountdown,
   formatPrayerTime,
   getDailySchedule,
+  getExtraPrayerWindows,
   getQiblaBearing,
   PRAYER_META,
 } from '@/src/services/prayerService';
@@ -136,6 +138,7 @@ export default function SalahHomeScreen() {
   const [now, setNow] = useState(() => new Date());
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [extraTimesOpen, setExtraTimesOpen] = useState(false);
   const [homeArrangeMode, setHomeArrangeMode] = useState(false);
   const [pickedSectionId, setPickedSectionId] = useState<HomeSectionId | null>(null);
   const [pickedHomeCardId, setPickedHomeCardId] = useState<string | null>(null);
@@ -212,6 +215,27 @@ export default function SalahHomeScreen() {
     [settings.location, now, settings.calculationMethod, settings.madhab, settings.prayerAdjustments]
   );
 
+  const extraWindows = useMemo(
+    () =>
+      getExtraPrayerWindows(
+        settings.location,
+        now,
+        settings.calculationMethod,
+        settings.madhab,
+        settings.prayerAdjustments
+      ),
+    [
+      settings.location,
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      now.getMinutes(),
+      settings.calculationMethod,
+      settings.madhab,
+      settings.prayerAdjustments,
+    ]
+  );
+
   const hijriOffsetDays = settings.hijriOffsetDays ?? 0;
   const hijri = useMemo(
     () => getHijriDate(now, hijriOffsetDays),
@@ -235,7 +259,9 @@ export default function SalahHomeScreen() {
   }, [now.getDate()]);
 
   // In-app prayer arrival watcher: automatically trigger Adhan modal & sound when time arrives
+  // (skipped on Android standalone builds where the native AlarmManager + AdhanPlaybackService fires directly)
   useEffect(() => {
+    if (Platform.OS === 'android' && isNativeAdhanAvailable()) return;
     const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
     for (const item of daily.schedule) {
       if (!item.isFard) continue;
@@ -929,8 +955,8 @@ export default function SalahHomeScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.nextLabel}>{t.nextPrayer}</Text>
                 <View style={styles.nextTitleRow}>
-                  <Text style={styles.nextPrayerName}>{nextMeta.label}</Text>
-                  <Text style={styles.nextPrayerArabic}>{nextMeta.arabic}</Text>
+                  <Text style={styles.nextPrayerName}>{daily.nextPrayerLabel}</Text>
+                  <Text style={styles.nextPrayerArabic}>{daily.nextPrayerArabic}</Text>
                 </View>
                 <Text style={styles.nextPrayerClock}>
                   {t.atLabel} {formatPrayerTime(daily.nextPrayerTime)}
@@ -967,8 +993,8 @@ export default function SalahHomeScreen() {
                 onPress={() => {
                   if (homeArrangeMode || skipNextPressRef.current) return;
                   playAdhan({
-                    prayerLabel: nextMeta.label,
-                    prayerArabic: nextMeta.arabic,
+                    prayerLabel: daily.nextPrayerLabel,
+                    prayerArabic: daily.nextPrayerArabic,
                     muezzinId: settings.muezzin,
                     isPreview: true,
                   });
@@ -1212,6 +1238,109 @@ export default function SalahHomeScreen() {
             <Text style={[styles.muezzinHint, { color: colors.textMuted }]}>
               Tap any prayer to log Rakats or customize Adhan time • Tap ○ to quick-check
             </Text>
+
+            {/* Clean Collapsible Tahajjud, Ishraq & Makruh Times */}
+            <Pressable
+              onPress={() => {
+                if (homeArrangeMode || skipNextPressRef.current) return;
+                setExtraTimesOpen((v) => !v);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle Tahajjud, Ishraq and Makruh times"
+              style={[
+                styles.extraTogglePill,
+                {
+                  backgroundColor: extraWindows.isMakruhNow ? colors.goldSoft : colors.surface,
+                  borderColor: extraWindows.isMakruhNow ? colors.gold : colors.border,
+                },
+              ]}>
+              <Ionicons
+                name={extraWindows.isMakruhNow ? 'warning-outline' : 'moon-outline'}
+                size={13}
+                color={extraWindows.isMakruhNow ? colors.gold : colors.primary}
+              />
+              <Text
+                style={[
+                  styles.extraToggleText,
+                  { color: colors.text, fontFamily: isBnOnly ? Fonts.banglaSemiBold : Fonts.semiBold },
+                ]}>
+                {isBnOnly
+                  ? 'তাহাজ্জুদ, ইশরাক ও নিষিদ্ধ ওয়াক্ত'
+                  : 'Tahajjud, Ishraq & Makruh Times'}
+              </Text>
+              {extraWindows.isMakruhNow ? (
+                <View style={[styles.makruhDotBadge, { backgroundColor: colors.gold }]}>
+                  <Text style={styles.makruhDotText}>
+                    {isBnOnly ? 'নিষিদ্ধ' : 'Makruh Now'}
+                  </Text>
+                </View>
+              ) : null}
+              <Ionicons
+                name={extraTimesOpen ? 'chevron-up' : 'chevron-down'}
+                size={14}
+                color={colors.textMuted}
+              />
+            </Pressable>
+
+            {extraTimesOpen ? (
+              <View
+                style={[
+                  styles.extraTimesCard,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                <Text style={[styles.extraSectionLabel, { color: colors.primary }]}>
+                  {isBnOnly ? 'নফল ও সুন্নাহ ওয়াক্ত' : 'RECOMMENDED NAFL WINDOWS'}
+                </Text>
+                <View style={styles.extraRow}>
+                  <Text style={[styles.extraRowLabel, { color: colors.text }]}>
+                    {isBnOnly ? 'তাহাজ্জুদ (শেষ তৃতীয়াংশ)' : 'Tahajjud (Last Third)'}
+                  </Text>
+                  <Text style={[styles.extraRowTime, { color: colors.primary }]}>
+                    {formatPrayerTime(extraWindows.tahajjudStart)} – {formatPrayerTime(extraWindows.tahajjudEnd)}
+                  </Text>
+                </View>
+                <View style={styles.extraRow}>
+                  <Text style={[styles.extraRowLabel, { color: colors.text }]}>
+                    {isBnOnly ? 'ইশরাক' : 'Ishraq'}
+                  </Text>
+                  <Text style={[styles.extraRowTime, { color: colors.primary }]}>
+                    {formatPrayerTime(extraWindows.ishraqStart)} – {formatPrayerTime(extraWindows.ishraqEnd)}
+                  </Text>
+                </View>
+                <View style={styles.extraRow}>
+                  <Text style={[styles.extraRowLabel, { color: colors.text }]}>
+                    {isBnOnly ? 'চাশত / দুহা' : 'Duha / Chasht'}
+                  </Text>
+                  <Text style={[styles.extraRowTime, { color: colors.primary }]}>
+                    {formatPrayerTime(extraWindows.duhaStart)} – {formatPrayerTime(extraWindows.duhaEnd)}
+                  </Text>
+                </View>
+
+                <View style={[styles.extraDivider, { backgroundColor: colors.borderSubtle }]} />
+
+                <Text style={[styles.extraSectionLabel, { color: colors.gold }]}>
+                  {isBnOnly ? 'নিষিদ্ধ (মাকরুহ) সময়' : 'FORBIDDEN / MAKRUH TIMES'}
+                </Text>
+                {extraWindows.makruhWindows.map((w) => (
+                  <View key={w.key} style={styles.extraRow}>
+                    <Text
+                      style={[
+                        styles.extraRowLabel,
+                        { color: w.isActiveNow ? colors.danger : colors.textSecondary },
+                      ]}>
+                      {isBnOnly ? w.labelBn : w.labelEn}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.extraRowTime,
+                        { color: w.isActiveNow ? colors.danger : colors.textMuted },
+                      ]}>
+                      {formatPrayerTime(w.start)} – {formatPrayerTime(w.end)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </View>
         );
 
@@ -2389,6 +2518,62 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
     marginTop: -8,
+  },
+  extraTogglePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    marginTop: -6,
+  },
+  extraToggleText: {
+    fontSize: 11.5,
+  },
+  makruhDotBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radii.pill,
+  },
+  makruhDotText: {
+    fontFamily: Fonts.bold,
+    fontSize: 9.5,
+    color: '#043528',
+  },
+  extraTimesCard: {
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    padding: 12,
+    gap: 7,
+    marginTop: -6,
+  },
+  extraSectionLabel: {
+    fontFamily: Fonts.bold,
+    fontSize: 10,
+    letterSpacing: 0.8,
+  },
+  extraRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  extraRowLabel: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    flex: 1,
+  },
+  extraRowTime: {
+    fontFamily: Fonts.bold,
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  extraDivider: {
+    height: 1,
+    marginVertical: 3,
   },
   todayBadge: {
     paddingHorizontal: 8,

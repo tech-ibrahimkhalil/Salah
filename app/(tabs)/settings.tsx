@@ -27,12 +27,20 @@ import { useAppTheme } from '@/src/context/ThemeContext';
 import { useUpdate } from '@/src/context/UpdateContext';
 import { MUEZZINS, RECITERS } from '@/src/data/audioCatalog';
 import { scheduleTestAdhanNotification } from '@/src/services/notificationService';
+import {
+  hasNativeDndPolicyAccess,
+  isNativeAdhanAvailable,
+  isNativeAdhanPlaying,
+  openNativeDndPolicySettings,
+} from '@/src/services/nativeAdhanService';
 import { CALCULATION_METHODS, FARD_PRAYERS, PRAYER_META } from '@/src/services/prayerService';
 import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranService';
 import { exportUserDataBackup, importUserDataBackup } from '@/src/services/updateService';
 import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import type {
+  AutoSilentDelayMin,
+  AutoSilentDurationMin,
   FardPrayerName,
   PrayerAlertMode,
   RamadanHomeMode,
@@ -45,7 +53,6 @@ export default function SettingsScreen() {
   const { t } = useAppStrings();
   const {
     settings,
-    scheduledCount,
     setCalculationMethod,
     setMadhab,
     setMuezzin,
@@ -61,7 +68,11 @@ export default function SettingsScreen() {
     setPreAdhanMinutes,
     setJumuahKahfReminder,
     setStickyPrayerBar,
-    rescheduleAdhanNotifications,
+    setAdhanOverrideSilent,
+    setFajrFadeIn,
+    setPrayerAutoSilentEnabled,
+    setPrayerAutoSilentDelayMin,
+    setPrayerAutoSilentDurationMin,
   } = useSettings();
   const { previewMuezzinId, adhanPlaying, togglePreviewMuezzin, stopAdhan } = useAudio();
   const { updateInfo, checkStatus, statusMessage: updateStatusMsg, checkNow, openUpdateModal } =
@@ -74,6 +85,19 @@ export default function SettingsScreen() {
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [cachedSurahs, setCachedSurahs] = useState(0);
+  const [nativeAdhanActive, setNativeAdhanActive] = useState(false);
+  const [dndAllowed, setDndAllowed] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isNativeAdhanAvailable()) return;
+    const poll = () => {
+      isNativeAdhanPlaying().then(setNativeAdhanActive).catch(() => {});
+      hasNativeDndPolicyAccess().then(setDndAllowed).catch(() => {});
+    };
+    poll();
+    const id = setInterval(poll, 2000);
+    return () => clearInterval(id);
+  }, []);
 
   const handlePasteRestore = async () => {
     try {
@@ -117,28 +141,20 @@ export default function SettingsScreen() {
 
   const handleTestNotification = async () => {
     if (Platform.OS === 'web') {
-      flashStatus('Native Adhan notifications run on Android/iOS. Use the Play buttons above to preview Adhan audio on web.');
+      flashStatus('Native loud Adhan alarms run on Android APK builds. Use the Play buttons above to preview Adhan audio on web.');
       return;
     }
-    const ok = await scheduleTestAdhanNotification(settings.muezzin);
-    flashStatus(
-      ok
-        ? 'Test Adhan notification scheduled! It will arrive in 5 seconds.'
-        : 'Please allow notifications in device settings to test Adhan alerts.'
-    );
-  };
-
-  const handleReschedule = async () => {
-    if (Platform.OS === 'web') {
-      flashStatus('7-day native Adhan scheduling runs automatically on Android & iOS.');
-      return;
+    const res = await scheduleTestAdhanNotification(settings.muezzin, {
+      city: settings.location.city,
+      overrideSilent: settings.adhanOverrideSilent ?? true,
+    });
+    if (res.ok && res.mode === 'native_alarm') {
+      flashStatus('Loud Adhan alarm scheduled in 5s! Lock your screen now to test full alarm playback.');
+    } else if (res.ok) {
+      flashStatus('Test Adhan notification scheduled! It will arrive in 5 seconds.');
+    } else {
+      flashStatus('Please allow notifications & exact alarms in device settings to test Adhan.');
     }
-    const res = await rescheduleAdhanNotifications();
-    flashStatus(
-      res.permissionGranted
-        ? `Scheduled ${res.scheduled} prayer alerts for the next 7 days.`
-        : 'Notification permission not granted.'
-    );
   };
 
   const handleClearCache = async () => {
@@ -565,31 +581,238 @@ export default function SettingsScreen() {
             />
           </View>
 
-          <View style={styles.notifActions}>
+          {/* Loud Alarm Mode (Override Silent / Vibrate on Android) */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'লাউড অ্যালার্ম মোড (সাইলেন্ট ওভাররাইড)'
+                  : 'Loud Alarm Mode (Override Silent)'}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'ফোন সাইলেন্ট বা লক থাকলেও Alarm ভলিউমে পূর্ণ আজান বাজবে'
+                  : 'Plays full Adhan on the Alarm stream even when muted or locked'}
+              </Text>
+            </View>
+            <Switch
+              value={settings.adhanOverrideSilent ?? true}
+              onValueChange={setAdhanOverrideSilent}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          {/* Fajr Gentle Fade-In */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'ফজরে ধীরে ধীরে সাউন্ড বৃদ্ধি (Fade-In)'
+                  : 'Fajr Gentle Fade-In'}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'ভোরের আজান ১৫ সেকেন্ডে ধীরে ধীরে লাউড হবে'
+                  : 'Gradually raises Fajr Adhan volume over 15 seconds'}
+              </Text>
+            </View>
+            <Switch
+              value={settings.fajrFadeIn ?? true}
+              onValueChange={setFajrFadeIn}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          {/* Prayer Auto-Silent (Masjid Mode) */}
+          <View
+            style={[
+              styles.alertRow,
+              { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+            ]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'মসজিদ অটো-সাইলেন্ট মোড'
+                  : 'Prayer Auto-Silent (Masjid Mode)'}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                {(settings.appLanguage ?? 'en') === 'bn'
+                  ? 'নামাজের সময় ফোন অটো ভাইব্রেট হয়ে পরে নরমাল হবে'
+                  : 'Auto-switches phone to Vibrate during Salah, then restores'}
+              </Text>
+            </View>
+            <Switch
+              value={settings.prayerAutoSilentEnabled ?? false}
+              onValueChange={setPrayerAutoSilentEnabled}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.goldBright}
+            />
+          </View>
+
+          {settings.prayerAutoSilentEnabled ? (
+            <View
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                gap: 10,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.borderSubtle,
+                backgroundColor: colors.surfaceElevated,
+              }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: colors.textSecondary }}>
+                  {(settings.appLanguage ?? 'en') === 'bn' ? 'আজানের পর শুরু' : 'Start after Adhan'}
+                </Text>
+                <View style={[styles.modeSeg, { backgroundColor: colors.surface }]}>
+                  {([5, 10, 15] as AutoSilentDelayMin[]).map((m) => {
+                    const active = (settings.prayerAutoSilentDelayMin ?? 10) === m;
+                    return (
+                      <Pressable
+                        key={m}
+                        onPress={() => setPrayerAutoSilentDelayMin(m)}
+                        style={[styles.modeBtn, active && { backgroundColor: colors.primary }]}>
+                        <Text
+                          style={{
+                            fontFamily: Fonts.semiBold,
+                            fontSize: 10.5,
+                            color: active ? '#FAF6EE' : colors.textSecondary,
+                          }}>
+                          {m}m
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: colors.textSecondary }}>
+                  {(settings.appLanguage ?? 'en') === 'bn' ? 'সাইলেন্ট থাকবে' : 'Duration'}
+                </Text>
+                <View style={[styles.modeSeg, { backgroundColor: colors.surface }]}>
+                  {([15, 20, 30, 45] as AutoSilentDurationMin[]).map((m) => {
+                    const active = (settings.prayerAutoSilentDurationMin ?? 20) === m;
+                    return (
+                      <Pressable
+                        key={m}
+                        onPress={() => setPrayerAutoSilentDurationMin(m)}
+                        style={[styles.modeBtn, active && { backgroundColor: colors.primary }]}>
+                        <Text
+                          style={{
+                            fontFamily: Fonts.semiBold,
+                            fontSize: 10.5,
+                            color: active ? '#FAF6EE' : colors.textSecondary,
+                          }}>
+                          {m}m
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {Platform.OS === 'android' && isNativeAdhanAvailable() ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={{ fontFamily: Fonts.medium, fontSize: 11.5, color: colors.textMuted, flex: 1 }}>
+                    DND / Ringer Access
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      openNativeDndPolicySettings().catch(() => {});
+                    }}
+                    style={[
+                      styles.modeBtn,
+                      {
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: Radii.pill,
+                        backgroundColor: dndAllowed ? colors.primarySoft : colors.goldSoft,
+                        borderWidth: 1,
+                        borderColor: dndAllowed ? colors.primary : colors.goldBorder,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        fontFamily: Fonts.bold,
+                        fontSize: 10.5,
+                        color: dndAllowed ? colors.primary : colors.gold,
+                      }}>
+                      {dndAllowed ? 'Allowed' : 'Allow'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.alertRow}>
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, paddingRight: 10 }}>
+              <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: colors.text }]}>
+                  {(settings.appLanguage ?? 'en') === 'bn'
+                    ? 'অটো-আজান চালু আছে'
+                    : 'Auto-Adhan Active'}
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.textMuted }]}>
+                  {(settings.appLanguage ?? 'en') === 'bn'
+                    ? 'অ্যাপ না খুললেও প্রতিদিন অটোমেটিক আজান বাজবে'
+                    : 'Plays automatically every day — even without opening the app'}
+                </Text>
+              </View>
+            </View>
             <Pressable
               onPress={handleTestNotification}
-              style={[styles.actionBtn, { backgroundColor: colors.primary }]}>
-              <Ionicons name="notifications-outline" size={16} color={colors.goldBright} />
-              <Text style={styles.actionBtnText}>Test Adhan (5s)</Text>
-            </Pressable>
-            <Pressable
-              onPress={handleReschedule}
+              accessibilityRole="button"
+              accessibilityLabel="Test Adhan in 5 seconds"
               style={[
-                styles.actionBtn,
-                { backgroundColor: colors.goldSoft, borderColor: colors.goldBorder, borderWidth: 1 },
+                styles.modeBtn,
+                {
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: Radii.pill,
+                  backgroundColor: colors.primary,
+                },
               ]}>
-              <Ionicons name="refresh" size={16} color={colors.gold} />
-              <Text style={[styles.actionBtnText, { color: colors.text }]}>
-                Reschedule 7 Days
+              <Ionicons name="notifications-outline" size={14} color={colors.goldBright} />
+              <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: '#FAF6EE' }}>
+                Test (5s)
               </Text>
             </Pressable>
           </View>
 
-          <Text style={[styles.notifNote, { color: colors.textMuted }]}>
-            {Platform.OS === 'web'
-              ? 'On Android/iOS, Salah schedules 7 days of exact prayer notifications with bundled Makkah & Madinah Adhan sounds. Full custom notification sounds activate in standalone/development builds.'
-              : `${scheduledCount} upcoming prayer alerts scheduled. Custom Adhan MP3 notification sounds require a standalone/EAS build; Expo Go plays the default alert sound while in-app triggers play the full Adhan.`}
-          </Text>
+          {nativeAdhanActive ? (
+            <Pressable
+              onPress={() => {
+                stopAdhan();
+                setNativeAdhanActive(false);
+                flashStatus('Adhan stopped.');
+              }}
+              style={[
+                styles.actionBtn,
+                {
+                  marginHorizontal: 14,
+                  marginBottom: 12,
+                  backgroundColor: colors.danger,
+                },
+              ]}>
+              <Ionicons name="stop-circle-outline" size={16} color="#FAF6EE" />
+              <Text style={styles.actionBtnText}>Stop Adhan</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Permissions & Exact Alarm Check */}

@@ -39,6 +39,9 @@ export type AyahRepeatCount = 1 | 3 | 5 | 0; // 0 = infinite loop
 export type RamadanHomeMode = 'auto' | 'show' | 'hide';
 
 export type SleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'end_of_surah';
+export type PlaybackSpeed = 0.75 | 1 | 1.25 | 1.5;
+export type AutoSilentDelayMin = 5 | 10 | 15;
+export type AutoSilentDurationMin = 15 | 20 | 30 | 45;
 
 export interface CustomDuaItem {
   id: string;
@@ -163,6 +166,11 @@ export interface AppSettings {
   duaCardOrder?: string[];
   homeQuickCardOrder?: string[];
   homeSectionOrder?: string[];
+  adhanOverrideSilent?: boolean;
+  fajrFadeIn?: boolean;
+  prayerAutoSilentEnabled?: boolean;
+  prayerAutoSilentDelayMin?: AutoSilentDelayMin;
+  prayerAutoSilentDurationMin?: AutoSilentDurationMin;
 }
 
 export interface SurahMeta {

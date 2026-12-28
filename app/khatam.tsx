@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -17,49 +16,38 @@ import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { JUZ_LIST } from '@/src/data/juzIndex';
+import {
+  DEFAULT_KHATAM_STATE,
+  KHATAM_TOTAL_PAGES,
+  loadKhatamState,
+  saveKhatamState,
+  type KhatamState,
+} from '@/src/services/khatamService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 
-const STORAGE_KEY = '@noor_salah_khatam_v1';
-const TOTAL_PAGES = 604;
-
-interface KhatamState {
-  goalDays: number;
-  pagesRead: number;
-  completedParas: number[];
-}
-
-const DEFAULT_STATE: KhatamState = {
-  goalDays: 30,
-  pagesRead: 0,
-  completedParas: [],
-};
-
+const TOTAL_PAGES = KHATAM_TOTAL_PAGES;
+const DEFAULT_STATE: KhatamState = DEFAULT_KHATAM_STATE;
 const GOAL_OPTIONS = [15, 30, 60, 90];
 
 export default function KhatamScreen() {
   const { colors } = useAppTheme();
   const [state, setState] = useState<KhatamState>(DEFAULT_STATE);
 
-  useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<KhatamState>;
-          setState({
-            goalDays: parsed.goalDays ?? 30,
-            pagesRead: Math.max(0, Math.min(TOTAL_PAGES, parsed.pagesRead ?? 0)),
-            completedParas: Array.isArray(parsed.completedParas)
-              ? parsed.completedParas
-              : [],
-          });
-        }
-      })
-      .catch(() => {});
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      loadKhatamState().then((loaded) => {
+        if (active) setState(loaded);
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   const persist = (next: KhatamState) => {
     setState(next);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+    saveKhatamState(next).catch(() => {});
   };
 
   const addPages = (delta: number) => {
@@ -142,7 +130,7 @@ export default function KhatamScreen() {
             <View style={[styles.fill, { width: `${Math.max(2, pct)}%` }]} />
           </View>
           <Text style={styles.pctText}>
-            {pct}% Complete • {state.completedParas.length} / 30 Paras
+            {pct}% Complete • {state.completedParas.length} / 30 Paras • Auto-synced
           </Text>
 
           <View style={styles.quickRow}>

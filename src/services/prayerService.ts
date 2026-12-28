@@ -183,10 +183,31 @@ export interface DailyScheduleResult {
   schedule: PrayerScheduleItem[];
   currentPrayer: PrayerName;
   nextPrayer: PrayerName;
+  nextPrayerLabel: string;
+  nextPrayerArabic: string;
   nextPrayerTime: Date;
   previousPrayerTime: Date;
   remainingMs: number;
   progress: number;
+  isFriday: boolean;
+}
+
+export interface ExtraPrayerWindows {
+  tahajjudStart: Date;
+  tahajjudEnd: Date;
+  ishraqStart: Date;
+  ishraqEnd: Date;
+  duhaStart: Date;
+  duhaEnd: Date;
+  makruhWindows: {
+    key: 'sunrise' | 'zawal' | 'sunset';
+    labelEn: string;
+    labelBn: string;
+    start: Date;
+    end: Date;
+    isActiveNow: boolean;
+  }[];
+  isMakruhNow: boolean;
 }
 
 export function getDailySchedule(
@@ -246,12 +267,14 @@ export function getDailySchedule(
   const remainingMs = Math.max(0, nextPrayerTime.getTime() - nowMs);
   const progress = Math.min(1, Math.max(0, elapsed / totalInterval));
 
+  const isFriday = now.getDay() === 5;
   const schedule: PrayerScheduleItem[] = ordered.map((item) => {
     const isFard = PRAYER_META[item.key].isFard;
+    const isJumuah = isFriday && item.key === 'dhuhr';
     return {
       key: item.key,
-      label: PRAYER_META[item.key].label,
-      arabicLabel: PRAYER_META[item.key].arabic,
+      label: isJumuah ? 'Jumu‘ah' : PRAYER_META[item.key].label,
+      arabicLabel: isJumuah ? 'الجمعة' : PRAYER_META[item.key].arabic,
       time: item.time,
       calculatedTime: item.calculatedTime,
       adjustmentTag: isFard
@@ -264,14 +287,93 @@ export function getDailySchedule(
     };
   });
 
+  const isNextJumuah = isFriday && nextPrayer === 'dhuhr' && nextIdx !== -1;
+
   return {
     schedule,
     currentPrayer,
     nextPrayer,
+    nextPrayerLabel: isNextJumuah ? 'Jumu‘ah' : PRAYER_META[nextPrayer].label,
+    nextPrayerArabic: isNextJumuah ? 'الجمعة' : PRAYER_META[nextPrayer].arabic,
     nextPrayerTime,
     previousPrayerTime,
     remainingMs,
     progress,
+    isFriday,
+  };
+}
+
+export function getExtraPrayerWindows(
+  location: UserLocation,
+  now: Date,
+  methodKey: CalculationMethodKey,
+  madhabKey: MadhabKey,
+  adjustments?: Record<FardPrayerName, PrayerTimeAdjustment>
+): ExtraPrayerWindows {
+  const todayBase = getPrayerTimesForDate(location, now, methodKey, madhabKey);
+  const today = getAdjustedPrayerTimesForDate(location, now, methodKey, madhabKey, adjustments);
+  const tomorrowDate = new Date(now);
+  tomorrowDate.setDate(now.getDate() + 1);
+  const tomorrow = getAdjustedPrayerTimesForDate(location, tomorrowDate, methodKey, madhabKey, adjustments);
+  const yesterdayDate = new Date(now);
+  yesterdayDate.setDate(now.getDate() - 1);
+  const yesterday = getAdjustedPrayerTimesForDate(location, yesterdayDate, methodKey, madhabKey, adjustments);
+
+  const nowMs = now.getTime();
+  // Choose tonight's or early-morning's last third of night
+  const nightStart = nowMs < today.fajr.getTime() ? yesterday.maghrib : today.maghrib;
+  const nightEnd = nowMs < today.fajr.getTime() ? today.fajr : tomorrow.fajr;
+  const nightLen = Math.max(60 * 60 * 1000, nightEnd.getTime() - nightStart.getTime());
+  const tahajjudStart = new Date(nightEnd.getTime() - nightLen / 3);
+  const tahajjudEnd = new Date(nightEnd.getTime() - 60 * 1000);
+
+  const ishraqStart = new Date(todayBase.sunrise.getTime() + 15 * 60 * 1000);
+  const ishraqEnd = new Date(todayBase.sunrise.getTime() + 45 * 60 * 1000);
+  const duhaStart = ishraqStart;
+  const duhaEnd = new Date(todayBase.dhuhr.getTime() - 10 * 60 * 1000);
+
+  const sunriseEnd = new Date(todayBase.sunrise.getTime() + 15 * 60 * 1000);
+  const zawalStart = new Date(todayBase.dhuhr.getTime() - 10 * 60 * 1000);
+  const zawalEnd = todayBase.dhuhr;
+  const sunsetStart = new Date(todayBase.maghrib.getTime() - 15 * 60 * 1000);
+  const sunsetEnd = todayBase.maghrib;
+
+  const makruhWindows = [
+    {
+      key: 'sunrise' as const,
+      labelEn: 'Sunrise (Forbidden)',
+      labelBn: 'সূর্যোদয়ের সময় (নিষিদ্ধ)',
+      start: todayBase.sunrise,
+      end: sunriseEnd,
+      isActiveNow: nowMs >= todayBase.sunrise.getTime() && nowMs < sunriseEnd.getTime(),
+    },
+    {
+      key: 'zawal' as const,
+      labelEn: 'Solar Noon / Zawal',
+      labelBn: 'দ্বিপ্রহর / যাওয়াল (নিষিদ্ধ)',
+      start: zawalStart,
+      end: zawalEnd,
+      isActiveNow: nowMs >= zawalStart.getTime() && nowMs < zawalEnd.getTime(),
+    },
+    {
+      key: 'sunset' as const,
+      labelEn: 'Sunset (Forbidden)',
+      labelBn: 'সূর্যাস্তের সময় (নিষিদ্ধ)',
+      start: sunsetStart,
+      end: sunsetEnd,
+      isActiveNow: nowMs >= sunsetStart.getTime() && nowMs < sunsetEnd.getTime(),
+    },
+  ];
+
+  return {
+    tahajjudStart,
+    tahajjudEnd,
+    ishraqStart,
+    ishraqEnd,
+    duhaStart,
+    duhaEnd,
+    makruhWindows,
+    isMakruhNow: makruhWindows.some((w) => w.isActiveNow),
   };
 }
 

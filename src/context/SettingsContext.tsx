@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { DEFAULT_LOCATION } from '@/src/data/cities';
 import { scheduleWeeklyAdhanNotifications } from '@/src/services/notificationService';
@@ -8,6 +8,8 @@ import { DEFAULT_PRAYER_ADJUSTMENTS } from '@/src/services/prayerService';
 import type {
   AppLanguage,
   AppSettings,
+  AutoSilentDelayMin,
+  AutoSilentDurationMin,
   BookmarkItem,
   CalculationMethodKey,
   CustomDuaItem,
@@ -70,6 +72,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   duaCardOrder: [],
   homeQuickCardOrder: [],
   homeSectionOrder: [],
+  adhanOverrideSilent: true,
+  fajrFadeIn: true,
+  prayerAutoSilentEnabled: false,
+  prayerAutoSilentDelayMin: 10,
+  prayerAutoSilentDurationMin: 20,
 };
 
 interface SettingsContextValue {
@@ -111,6 +118,11 @@ interface SettingsContextValue {
   setDuaCardOrder: (order: string[]) => void;
   setHomeQuickCardOrder: (order: string[]) => void;
   setHomeSectionOrder: (order: string[]) => void;
+  setAdhanOverrideSilent: (enabled: boolean) => void;
+  setFajrFadeIn: (enabled: boolean) => void;
+  setPrayerAutoSilentEnabled: (enabled: boolean) => void;
+  setPrayerAutoSilentDelayMin: (mins: AutoSilentDelayMin) => void;
+  setPrayerAutoSilentDurationMin: (mins: AutoSilentDurationMin) => void;
   rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
 }
 
@@ -123,6 +135,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const lastAutoScheduleRef = useRef<number>(0);
 
   // Hydrate persisted settings
   useEffect(() => {
@@ -184,6 +197,31 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             homeSectionOrder: Array.isArray(parsed.homeSectionOrder)
               ? parsed.homeSectionOrder.filter((x): x is string => typeof x === 'string')
               : prev.homeSectionOrder,
+            adhanOverrideSilent:
+              typeof parsed.adhanOverrideSilent === 'boolean'
+                ? parsed.adhanOverrideSilent
+                : prev.adhanOverrideSilent,
+            fajrFadeIn:
+              typeof parsed.fajrFadeIn === 'boolean'
+                ? parsed.fajrFadeIn
+                : prev.fajrFadeIn,
+            prayerAutoSilentEnabled:
+              typeof parsed.prayerAutoSilentEnabled === 'boolean'
+                ? parsed.prayerAutoSilentEnabled
+                : prev.prayerAutoSilentEnabled,
+            prayerAutoSilentDelayMin:
+              parsed.prayerAutoSilentDelayMin === 5 ||
+              parsed.prayerAutoSilentDelayMin === 10 ||
+              parsed.prayerAutoSilentDelayMin === 15
+                ? parsed.prayerAutoSilentDelayMin
+                : prev.prayerAutoSilentDelayMin,
+            prayerAutoSilentDurationMin:
+              parsed.prayerAutoSilentDurationMin === 15 ||
+              parsed.prayerAutoSilentDurationMin === 20 ||
+              parsed.prayerAutoSilentDurationMin === 30 ||
+              parsed.prayerAutoSilentDurationMin === 45
+                ? parsed.prayerAutoSilentDurationMin
+                : prev.prayerAutoSilentDurationMin,
           }));
         }
       })
@@ -198,10 +236,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [settings, hydrated]);
 
   // Schedule native Adhan notifications when prayer-relevant settings change
-  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}|${settings.dailyReflectionReminder}|${settings.preAdhanMinutes}|${settings.jumuahKahfReminder}|${settings.stickyPrayerBar}`;
+  const scheduleKey = `${settings.location.latitude.toFixed(4)},${settings.location.longitude.toFixed(4)}|${settings.calculationMethod}|${settings.madhab}|${settings.muezzin}|${JSON.stringify(settings.prayerAlerts)}|${JSON.stringify(settings.prayerAdjustments)}|${settings.dailyReflectionReminder}|${settings.preAdhanMinutes}|${settings.jumuahKahfReminder}|${settings.stickyPrayerBar}|${settings.adhanOverrideSilent ?? true}|${settings.fajrFadeIn ?? true}|${settings.prayerAutoSilentEnabled ?? false}|${settings.prayerAutoSilentDelayMin ?? 10}|${settings.prayerAutoSilentDurationMin ?? 20}`;
 
   const rescheduleAdhanNotifications = useCallback(async () => {
     const result = await scheduleWeeklyAdhanNotifications(settingsRef.current);
+    lastAutoScheduleRef.current = Date.now();
     setScheduledCount(result.scheduled);
     setNotificationPermission(result.permissionGranted);
     return result;
@@ -212,6 +251,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const timer = setTimeout(() => {
       scheduleWeeklyAdhanNotifications(settingsRef.current)
         .then((res) => {
+          lastAutoScheduleRef.current = Date.now();
           setScheduledCount(res.scheduled);
           setNotificationPermission(res.permissionGranted);
         })
@@ -219,6 +259,24 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }, 350);
     return () => clearTimeout(timer);
   }, [hydrated, scheduleKey]);
+
+  // Keep the 14-day rolling Adhan window topped up automatically whenever the app returns to foreground
+  useEffect(() => {
+    if (!hydrated || Platform.OS === 'web') return;
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      if (Date.now() - lastAutoScheduleRef.current < SIX_HOURS_MS) return;
+      scheduleWeeklyAdhanNotifications(settingsRef.current)
+        .then((res) => {
+          lastAutoScheduleRef.current = Date.now();
+          setScheduledCount(res.scheduled);
+          setNotificationPermission(res.permissionGranted);
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, [hydrated]);
 
   const setLocation = useCallback(
     (location: UserLocation, recommendedMethod?: CalculationMethodKey) => {
@@ -458,6 +516,26 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setSettings((prev) => ({ ...prev, homeSectionOrder: order }));
   }, []);
 
+  const setAdhanOverrideSilent = useCallback((enabled: boolean) => {
+    setSettings((prev) => ({ ...prev, adhanOverrideSilent: enabled }));
+  }, []);
+
+  const setFajrFadeIn = useCallback((enabled: boolean) => {
+    setSettings((prev) => ({ ...prev, fajrFadeIn: enabled }));
+  }, []);
+
+  const setPrayerAutoSilentEnabled = useCallback((enabled: boolean) => {
+    setSettings((prev) => ({ ...prev, prayerAutoSilentEnabled: enabled }));
+  }, []);
+
+  const setPrayerAutoSilentDelayMin = useCallback((mins: AutoSilentDelayMin) => {
+    setSettings((prev) => ({ ...prev, prayerAutoSilentDelayMin: mins }));
+  }, []);
+
+  const setPrayerAutoSilentDurationMin = useCallback((mins: AutoSilentDurationMin) => {
+    setSettings((prev) => ({ ...prev, prayerAutoSilentDurationMin: mins }));
+  }, []);
+
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
@@ -498,6 +576,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setDuaCardOrder,
       setHomeQuickCardOrder,
       setHomeSectionOrder,
+      setAdhanOverrideSilent,
+      setFajrFadeIn,
+      setPrayerAutoSilentEnabled,
+      setPrayerAutoSilentDelayMin,
+      setPrayerAutoSilentDurationMin,
       rescheduleAdhanNotifications,
     }),
     [
@@ -539,6 +622,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setDuaCardOrder,
       setHomeQuickCardOrder,
       setHomeSectionOrder,
+      setAdhanOverrideSilent,
+      setFajrFadeIn,
+      setPrayerAutoSilentEnabled,
+      setPrayerAutoSilentDelayMin,
+      setPrayerAutoSilentDurationMin,
       rescheduleAdhanNotifications,
     ]
   );

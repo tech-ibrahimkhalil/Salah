@@ -26,7 +26,8 @@ import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { RECITERS } from '@/src/data/audioCatalog';
 import { getSurahMeta } from '@/src/data/surahs';
-import { fetchSurahDetail } from '@/src/services/quranService';
+import { fetchSurahDetail, getPageForSurah } from '@/src/services/quranService';
+import { recordKhatamPageRead } from '@/src/services/khatamService';
 import {
   downloadSurahAudio,
   isSurahAudioOffline,
@@ -92,6 +93,8 @@ export default function SurahReaderScreen() {
     sleepTimerMode,
     sleepTimerRemainingSec,
     setSleepTimer,
+    playbackRate,
+    cyclePlaybackRate,
     cycleRepeatCount,
     playSurah,
     playVerse,
@@ -122,6 +125,15 @@ export default function SurahReaderScreen() {
   useEffect(() => {
     setAudioOfflineStatus(isSurahAudioOffline(settings.defaultReciter, surahNumber));
   }, [settings.defaultReciter, surahNumber]);
+
+  // Auto-sync Khatam progress after reading a Surah for 4 seconds
+  useEffect(() => {
+    const startPage = getPageForSurah(surahNumber);
+    const timer = setTimeout(() => {
+      recordKhatamPageRead(startPage).catch(() => {});
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [surahNumber]);
 
   const handleSaveAudio = async () => {
     if (Platform.OS === 'web' || downloadingAudio || audioOfflineStatus !== 'online') return;
@@ -443,6 +455,31 @@ export default function SurahReaderScreen() {
               { color: showTranslit ? palette.goldColor : palette.textPrimary },
             ]}>
             {t.translitLabel}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={cyclePlaybackRate}
+          accessibilityRole="button"
+          accessibilityLabel="Cycle Tilawat playback speed"
+          style={[
+            styles.utilPill,
+            {
+              backgroundColor: playbackRate !== 1 ? colors.goldSoft : colors.surfaceElevated,
+              borderColor: playbackRate !== 1 ? colors.gold : colors.border,
+            },
+          ]}>
+          <Ionicons
+            name="speedometer-outline"
+            size={12}
+            color={playbackRate !== 1 ? palette.goldColor : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.utilPillText,
+              { color: playbackRate !== 1 ? palette.goldColor : palette.textPrimary },
+            ]}>
+            {playbackRate}×
           </Text>
         </Pressable>
 
@@ -1133,16 +1170,17 @@ const styles = StyleSheet.create({
   utilityBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     paddingHorizontal: Spacing.md,
     paddingVertical: 6,
-    gap: 6,
+    gap: 5,
     borderBottomWidth: 1,
   },
   utilPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
+    gap: 3,
+    paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: Radii.pill,
     borderWidth: 1,

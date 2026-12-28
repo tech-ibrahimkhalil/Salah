@@ -186,7 +186,7 @@ jobs:
               tagName: tag,
               version: pkg.version,
               releaseName: 'Salah ' + tag,
-              notes: 'Salah v1.5.0: 126 Authentic Duas across 16 categories (all 40 Rabbana Duas, Jumuah & Salawat, Prophets\u2019 Duas), 2D Drag-and-Drop & 5-second Hold-to-Arrange on Home & Duas, Seamless Tapered Paper Page-Turn (forward & reverse, vibration OFF), Tajweed Colors, Offline Pronunciation (EN/BN) & Tilawat Sleep Timer, Morning & Evening Adhkar Counter, 6 Kalimas & Wudu/Ghusl/Tayammum Purity Guide, Official Bangla Date (বঙ্গাব্দ), Unified Exact-Count Quran Search, and Hijri Moon ±2d & Ramadan Home Toggle.',
+              notes: 'Salah v1.6.0: Infinite Self-Chaining Loud Native Android Adhan Alarm Service (plays full Adhan loudly on Alarm stream even when app is closed, screen locked, or muted, with Lock-Screen Alert + Stop Adhan + Dua After Adhan), Android Home Screen Prayer Times Widget, Fajr 15s Gentle Fade-In, Prayer Auto-Silent (Masjid Mode controlled in Settings), Friday Jumuah auto-highlight + collapsible Tahajjud/Ishraq/Duha/Makruh times, Tilawat Speed (0.75x-1.5x) & Auto-Khatam Sync.',
               publishedAt: new Date().toISOString(),
               htmlUrl: 'https://github.com/' + repo + '/releases/tag/' + tag,
               apkUrl: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + apkName,
@@ -227,7 +227,14 @@ jobs:
             - **Adhan Alarm Scheduling**: Exact 7-day scheduling with all **4 Muezzin voices inbuilt offline** (Makkah, Madinah, Al-Aqsa, Mishary Alafasy).
             - **Permissions & Exact Alarm Check**: Settings card with 1-tap shortcuts for Notifications, Adhan Sound & Vibration channels, Android 12+ Exact Alarms, Battery Optimization (Unrestricted), and GPS Location.
             - **3-in-1 Holy Quran (100% Offline)**: Complete **114 Surahs (6,236 ayahs)** inbuilt with Uthmani Arabic, **Indo-Pak script**, Sahih International English & Muhiuddin Khan Bangla; **604-page Hafezi 15-Line Mushaf** (offline); **604-page Madinah HD Mushaf** (online + 1-tap Para/Full offline download); **13 prayer Surahs inbuilt audio** + Offline Download Manager for all 114 Surahs.
-            - **What’s New in v1.5.0**:
+            - **What’s New in v1.6.0**:
+              - **Infinite Self-Chaining Loud Native Android Adhan Alarm Service**: Pure Kotlin `PrayerTimeCalculator` + `AlarmManager.setAlarmClock` + `AdhanPlaybackService` (Foreground Service) plays the full 2–3 min inbuilt Adhan loudly on the **Alarm audio stream** — even when the app is killed, screen is locked, or phone is muted/vibrate (with **Lock-Screen Alert**, **`Stop Adhan`** button, reboot/date-change recovery, and daily `00:05 AM` self-refresh — zero need to reopen the app).
+              - **Android Home Screen Widget**: Emerald & Gold 4×2 offline widget showing city, next prayer & time, and all 5 daily prayer slots with Friday `Jumu‘ah` auto-labeling.
+              - **Dua After Adhan & Fajr Gentle Fade-In**: Full Arabic + English + বাংলা **Dua After Adhan** right on both the lock-screen alarm and in-app Adhan modal, plus optional 15-second gentle volume ramp for Fajr.
+              - **Prayer Auto-Silent (Masjid Mode)**: Controlled cleanly from **Settings** (`Start after Adhan: 5m | 10m | 15m`, `Duration: 15m | 20m | 30m | 45m`, plus 1-tap Android DND/Ringer Access). Auto-switches phone to Vibrate during Salah and restores afterwards.
+              - **Friday `Jumu‘ah` Auto-Highlight & Extra Prayer Times**: Automatically labels Dhuhr as **`Jumu‘ah (الجمعة)`** on Fridays across Home & Widget, plus a clean collapsible **`Tahajjud, Ishraq & Makruh Times`** pill below Prayer Times (with live Makruh badge).
+              - **Tilawat Playback Speed (`0.75× | 1× | 1.25× | 1.5×`) & Auto-Khatam Sync**: 1-tap speed toggle in both Surah Reader & Mini Audio Player (pitch-corrected), and automatic Khatam page/Para sync while reading Mushaf or Surah Reader.
+            - **Previously in v1.5.0**:
               - **126 Authentic Duas (16 Categories)**: Complete **40 Rabbana Duas**, **Jumu‘ah & Salawat**, **Prophets’ Duas**, and enriched daily categories in a unified reorderable card grid (`Search • Arrange • Favorites • My Duas`).
               - **2D Drag-and-Drop & 5-Second Hold-to-Arrange**: Rearrange all 20 Duas Hub cards and Home sections/3×2 Quick Tools in any direction (drag, 2-tap move, or `1st / ← ↑ ↓ →` arrows) with a clean default Home UI (`5s` hold activates rearrange).
               - **Seamless Tapered Paper Page-Turn (Zero Vibration)**: Fixed split-text seam & true mirrored forward/reverse book-leaf curl for both Hafezi 15L & Madinah Mushaf, with page-turn vibration turned off.

@@ -4,6 +4,11 @@ import { Platform } from 'react-native';
 import { getMuezzin } from '@/src/data/audioCatalog';
 import { DAILY_REFLECTIONS } from '@/src/data/duas';
 import {
+  isNativeAdhanAvailable,
+  scheduleNativeTestAdhan,
+  syncNativeAdhanConfig,
+} from '@/src/services/nativeAdhanService';
+import {
   formatPrayerTime,
   getAdjustedPrayerTimesForDate,
   getDailySchedule,
@@ -11,10 +16,16 @@ import {
 } from '@/src/services/prayerService';
 import type { AppSettings, FardPrayerName, MuezzinId } from '@/src/types';
 
-export const ADHAN_CHANNEL_MAKKAH = 'adhan-makkah';
-export const ADHAN_CHANNEL_MADINAH = 'adhan-madinah';
-export const ADHAN_CHANNEL_ALAQSA = 'adhan-alaqsa';
-export const ADHAN_CHANNEL_ALAFASY = 'adhan-alafasy';
+export const ADHAN_CHANNEL_MAKKAH = 'adhan-makkah-v2';
+export const ADHAN_CHANNEL_MADINAH = 'adhan-madinah-v2';
+export const ADHAN_CHANNEL_ALAQSA = 'adhan-alaqsa-v2';
+export const ADHAN_CHANNEL_ALAFASY = 'adhan-alafasy-v2';
+const LEGACY_ADHAN_CHANNELS = [
+  'adhan-makkah',
+  'adhan-madinah',
+  'adhan-alaqsa',
+  'adhan-alafasy',
+];
 export const VIBRATE_CHANNEL = 'prayer-vibrate';
 export const DAILY_REFLECTION_CHANNEL = 'daily-reflection';
 export const PRE_ADHAN_CHANNEL = 'pre-adhan-reminder';
@@ -61,10 +72,26 @@ export async function ensureNotificationChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
 
   try {
+    // Remove legacy notification-stream channels so Android creates fresh ALARM-stream channels
+    for (const legacyId of LEGACY_ADHAN_CHANNELS) {
+      await Notifications.deleteNotificationChannelAsync(legacyId).catch(() => {});
+    }
+
+    const alarmAudioAttributes = {
+      usage: Notifications.AndroidAudioUsage.ALARM,
+      contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+      flags: {
+        enforceAudibility: true,
+        requestHardwareAudioVideoSynchronization: false,
+      },
+    };
+
     await Notifications.setNotificationChannelAsync(ADHAN_CHANNEL_MAKKAH, {
       name: 'Adhan Alerts (Makkah)',
       importance: Notifications.AndroidImportance.MAX,
       sound: 'adhan_makkah.mp3',
+      audioAttributes: alarmAudioAttributes,
+      bypassDnd: true,
       vibrationPattern: [0, 300, 200, 300],
       lightColor: '#C49A22',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -75,6 +102,8 @@ export async function ensureNotificationChannels(): Promise<void> {
       name: 'Adhan Alerts (Madinah)',
       importance: Notifications.AndroidImportance.MAX,
       sound: 'adhan_madinah.mp3',
+      audioAttributes: alarmAudioAttributes,
+      bypassDnd: true,
       vibrationPattern: [0, 300, 200, 300],
       lightColor: '#C49A22',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -85,6 +114,8 @@ export async function ensureNotificationChannels(): Promise<void> {
       name: 'Adhan Alerts (Al-Aqsa)',
       importance: Notifications.AndroidImportance.MAX,
       sound: 'adhan_alaqsa.mp3',
+      audioAttributes: alarmAudioAttributes,
+      bypassDnd: true,
       vibrationPattern: [0, 300, 200, 300],
       lightColor: '#C49A22',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -95,6 +126,8 @@ export async function ensureNotificationChannels(): Promise<void> {
       name: 'Adhan Alerts (Alafasy)',
       importance: Notifications.AndroidImportance.MAX,
       sound: 'adhan_alafasy.mp3',
+      audioAttributes: alarmAudioAttributes,
+      bypassDnd: true,
       vibrationPattern: [0, 300, 200, 300],
       lightColor: '#C49A22',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -227,55 +260,168 @@ export async function scheduleWeeklyAdhanNotifications(
 
     const muezzin = getMuezzin(settings.muezzin);
     const channelId = getAdhanChannelId(settings.muezzin);
+    const useNativeAlarm = Platform.OS === 'android' && isNativeAdhanAvailable();
+    const overrideSilent = settings.adhanOverrideSilent ?? true;
 
     const now = new Date();
     let scheduled = 0;
 
-    // Schedule next 5 days (max 25 prayer alerts — keeps total safely under iOS 64 limit)
-    for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
-      const targetDate = new Date(now);
-      targetDate.setDate(now.getDate() + dayOffset);
-      const times = getAdjustedPrayerTimesForDate(
-        settings.location,
-        targetDate,
-        settings.calculationMethod,
-        settings.madhab,
-        settings.prayerAdjustments
-      );
+    if (useNativeAlarm) {
+      // Sync user calculation config into native Kotlin engine for INFINITE self-chaining Adhan alarms.
+      // Kotlin computes fresh prayer times every day automatically (even if the user never opens the app).
+      const nativeCount = await syncNativeAdhanConfig({
+        latitude: settings.location.latitude,
+        longitude: settings.location.longitude,
+        city: settings.location.city,
+        calculationMethod: settings.calculationMethod,
+        madhab: settings.madhab,
+        muezzinId: settings.muezzin,
+        overrideSilent,
+        fajrFadeIn: settings.fajrFadeIn ?? true,
+        autoSilentEnabled: settings.prayerAutoSilentEnabled ?? false,
+        autoSilentDelayMin: settings.prayerAutoSilentDelayMin ?? 10,
+        autoSilentDurationMin: settings.prayerAutoSilentDurationMin ?? 20,
+        prayerAlerts: settings.prayerAlerts,
+        prayerAdjustments: settings.prayerAdjustments,
+      });
 
-      for (const prayerKey of FARD_PRAYERS) {
-        const mode = settings.prayerAlerts[prayerKey];
-        if (mode === 'silent') continue;
+      if (nativeCount !== null) {
+        scheduled += nativeCount;
+        // Keep vibrate-only prayers on expo-notifications (next 3 days)
+        for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
+          const targetDate = new Date(now);
+          targetDate.setDate(now.getDate() + dayOffset);
+          const times = getAdjustedPrayerTimesForDate(
+            settings.location,
+            targetDate,
+            settings.calculationMethod,
+            settings.madhab,
+            settings.prayerAdjustments
+          );
 
-        const prayerTime = times[prayerKey];
-        if (prayerTime.getTime() <= now.getTime() + 5000) continue;
+          for (const prayerKey of FARD_PRAYERS) {
+            if (settings.prayerAlerts[prayerKey] !== 'vibrate') continue;
+            const prayerTime = times[prayerKey];
+            if (prayerTime.getTime() <= now.getTime() + 5000) continue;
+            const meta = PRAYER_META[prayerKey];
+            await Notifications.scheduleNotificationAsync({
+              identifier: `salah-${prayerKey}-${dayOffset}`,
+              content: {
+                title: `Time for ${meta.label} (${meta.arabic})`,
+                body: `${settings.location.city} • ${PRAYER_ARABIC_CALL[prayerKey]}`,
+                sound: false,
+                priority: Notifications.AndroidNotificationPriority.MAX,
+                color: '#064E3B',
+                data: {
+                  type: 'prayer_adhan',
+                  prayer: prayerKey,
+                  muezzin: settings.muezzin,
+                  mode: 'vibrate',
+                },
+              },
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: prayerTime,
+                channelId: VIBRATE_CHANNEL,
+                delivery: 'alarmClock',
+              },
+            });
+            scheduled++;
+          }
+        }
+      } else {
+        // Fallback if native config sync failed unexpectedly
+        for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
+          const targetDate = new Date(now);
+          targetDate.setDate(now.getDate() + dayOffset);
+          const times = getAdjustedPrayerTimesForDate(
+            settings.location,
+            targetDate,
+            settings.calculationMethod,
+            settings.madhab,
+            settings.prayerAdjustments
+          );
 
-        const isAdhan = mode === 'adhan';
-        const meta = PRAYER_META[prayerKey];
+          for (const prayerKey of FARD_PRAYERS) {
+            const mode = settings.prayerAlerts[prayerKey];
+            if (mode === 'silent') continue;
+            const prayerTime = times[prayerKey];
+            if (prayerTime.getTime() <= now.getTime() + 5000) continue;
+            const isAdhan = mode === 'adhan';
+            const meta = PRAYER_META[prayerKey];
+            await Notifications.scheduleNotificationAsync({
+              identifier: `salah-fb-${prayerKey}-${dayOffset}`,
+              content: {
+                title: `Time for ${meta.label} (${meta.arabic})`,
+                body: `${settings.location.city} • ${PRAYER_ARABIC_CALL[prayerKey]}`,
+                sound: isAdhan ? muezzin.iosSoundFile ?? 'default' : false,
+                priority: Notifications.AndroidNotificationPriority.MAX,
+                color: '#064E3B',
+                data: {
+                  type: 'prayer_adhan',
+                  prayer: prayerKey,
+                  muezzin: settings.muezzin,
+                  mode,
+                },
+              },
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: prayerTime,
+                channelId: isAdhan ? channelId : VIBRATE_CHANNEL,
+                delivery: 'alarmClock',
+              },
+            });
+            scheduled++;
+          }
+        }
+      }
+    } else {
+      // iOS / Expo Go: schedule next 5 days (max 25 prayer alerts — keeps total safely under iOS 64 limit)
+      for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
+        const targetDate = new Date(now);
+        targetDate.setDate(now.getDate() + dayOffset);
+        const times = getAdjustedPrayerTimesForDate(
+          settings.location,
+          targetDate,
+          settings.calculationMethod,
+          settings.madhab,
+          settings.prayerAdjustments
+        );
 
-        await Notifications.scheduleNotificationAsync({
-          identifier: `salah-${prayerKey}-${dayOffset}`,
-          content: {
-            title: `Time for ${meta.label} (${meta.arabic})`,
-            body: `${settings.location.city} • ${PRAYER_ARABIC_CALL[prayerKey]}`,
-            sound: isAdhan ? muezzin.iosSoundFile ?? 'default' : false,
-            priority: Notifications.AndroidNotificationPriority.MAX,
-            color: '#064E3B',
-            data: {
-              type: 'prayer_adhan',
-              prayer: prayerKey,
-              muezzin: settings.muezzin,
-              mode,
+        for (const prayerKey of FARD_PRAYERS) {
+          const mode = settings.prayerAlerts[prayerKey];
+          if (mode === 'silent') continue;
+
+          const prayerTime = times[prayerKey];
+          if (prayerTime.getTime() <= now.getTime() + 5000) continue;
+
+          const isAdhan = mode === 'adhan';
+          const meta = PRAYER_META[prayerKey];
+
+          await Notifications.scheduleNotificationAsync({
+            identifier: `salah-${prayerKey}-${dayOffset}`,
+            content: {
+              title: `Time for ${meta.label} (${meta.arabic})`,
+              body: `${settings.location.city} • ${PRAYER_ARABIC_CALL[prayerKey]}`,
+              sound: isAdhan ? muezzin.iosSoundFile ?? 'default' : false,
+              priority: Notifications.AndroidNotificationPriority.MAX,
+              color: '#064E3B',
+              data: {
+                type: 'prayer_adhan',
+                prayer: prayerKey,
+                muezzin: settings.muezzin,
+                mode,
+              },
             },
-          },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.DATE,
-            date: prayerTime,
-            channelId: isAdhan ? channelId : VIBRATE_CHANNEL,
-            delivery: Platform.OS === 'android' ? 'alarmClock' : undefined,
-          },
-        });
-        scheduled++;
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: prayerTime,
+              channelId: isAdhan ? channelId : VIBRATE_CHANNEL,
+              delivery: Platform.OS === 'android' ? 'alarmClock' : undefined,
+            },
+          });
+          scheduled++;
+        }
       }
     }
 
@@ -381,12 +527,27 @@ export async function scheduleWeeklyAdhanNotifications(
   }
 }
 
-export async function scheduleTestAdhanNotification(muezzinId: MuezzinId): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
+export async function scheduleTestAdhanNotification(
+  muezzinId: MuezzinId,
+  options?: { city?: string; overrideSilent?: boolean }
+): Promise<{ ok: boolean; mode: 'native_alarm' | 'notification' | 'failed' }> {
+  if (Platform.OS === 'web') return { ok: false, mode: 'failed' };
 
   try {
     const granted = await requestNotificationPermissions();
-    if (!granted) return false;
+    if (!granted) return { ok: false, mode: 'failed' };
+
+    if (Platform.OS === 'android' && isNativeAdhanAvailable()) {
+      const nativeOk = await scheduleNativeTestAdhan(
+        muezzinId,
+        options?.city ?? '',
+        5,
+        options?.overrideSilent ?? true
+      );
+      if (nativeOk) {
+        return { ok: true, mode: 'native_alarm' };
+      }
+    }
 
     const muezzin = getMuezzin(muezzinId);
     const channelId = getAdhanChannelId(muezzinId);
@@ -413,9 +574,9 @@ export async function scheduleTestAdhanNotification(muezzinId: MuezzinId): Promi
         channelId,
       },
     });
-    return true;
+    return { ok: true, mode: 'notification' };
   } catch (err) {
     console.warn('Failed to schedule test notification:', err);
-    return false;
+    return { ok: false, mode: 'failed' };
   }
 }

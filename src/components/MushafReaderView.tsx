@@ -34,6 +34,7 @@ import {
   getMushafPageAyahs,
   getPageForSurah,
 } from '@/src/services/quranService';
+import { recordKhatamPageRead } from '@/src/services/khatamService';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import { getReadingPalette } from '@/src/theme/readingThemes';
 import type { ReadingTheme } from '@/src/types';
@@ -412,7 +413,15 @@ export function MushafReaderView({
     }, [storageKey, goToPage])
   );
 
-  // Persist current page, keep hidden slot ready for next forward turn & preload neighbors
+  // Auto-sync Khatam progress after staying on a Mushaf page for 2.5 seconds
+  useEffect(() => {
+    const khatamTimer = setTimeout(() => {
+      recordKhatamPageRead(page).catch(() => {});
+    }, 2500);
+    return () => clearTimeout(khatamTimer);
+  }, [page]);
+
+  // Persist current page, keep hidden slot ready & preload neighbors
   useEffect(() => {
     AsyncStorage.setItem(storageKey, String(page)).catch(() => {});
     setJumpPageInput(String(page));
