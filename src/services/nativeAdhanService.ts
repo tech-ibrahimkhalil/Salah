@@ -37,6 +37,17 @@ export interface NativeAdhanAlarmPayload {
   overrideSilent: boolean;
 }
 
+export interface NativeAdhanDiagnostics {
+  rawAudioFound: boolean;
+  rawResName: string;
+  exactAlarmsAllowed: boolean;
+  fullScreenIntentAllowed: boolean;
+  dndAllowed: boolean;
+  notificationsEnabled?: boolean;
+  isTotalSilenceDnd?: boolean;
+  lastTriggerLog: string;
+}
+
 interface NativeAdhanModuleSpec {
   syncScheduleConfig(configJson: string): Promise<number>;
   scheduleAlarms(alarmsJson: string, overrideSilent: boolean): Promise<number>;
@@ -54,6 +65,9 @@ interface NativeAdhanModuleSpec {
   cancelAllAlarms(): Promise<boolean>;
   hasDndPolicyAccess(): Promise<boolean>;
   openDndPolicySettings(): Promise<boolean>;
+  canUseFullScreenIntent(): Promise<boolean>;
+  openFullScreenIntentSettings(): Promise<boolean>;
+  getDiagnostics(): Promise<string>;
   refreshWidgets(): Promise<boolean>;
 }
 
@@ -177,6 +191,37 @@ export async function openNativeDndPolicySettings(): Promise<boolean> {
     return await mod.openDndPolicySettings();
   } catch {
     return false;
+  }
+}
+
+export async function canUseNativeFullScreenIntent(): Promise<boolean | null> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.canUseFullScreenIntent !== 'function') return null;
+  try {
+    return await mod.canUseFullScreenIntent();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeFullScreenIntentSettings(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.openFullScreenIntentSettings !== 'function') return false;
+  try {
+    return await mod.openFullScreenIntentSettings();
+  } catch {
+    return false;
+  }
+}
+
+export async function getNativeAdhanDiagnostics(): Promise<NativeAdhanDiagnostics | null> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.getDiagnostics !== 'function') return null;
+  try {
+    const raw = await mod.getDiagnostics();
+    return JSON.parse(raw) as NativeAdhanDiagnostics;
+  } catch {
+    return null;
   }
 }
 

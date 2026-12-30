@@ -1128,12 +1128,53 @@ export const PRACTICE_SURAHS: PracticeSurah[] = [
       },
       {
         ayahNum: 3,
+        fullArabic: 'الرَّحْمٰنِ الرَّحِيْمِ',
+        words: [
+          { arabic: 'الرَّحْمٰنِ', readEn: 'Ar-Rahmaani', readBn: 'আর-রাহ্‌মানি', meaningEn: 'The Most Gracious', meaningBn: 'পরম করুণাময়', tajweed: 'madd' },
+          { arabic: 'الرَّحِيْمِ', readEn: 'Ar-Raheem', readBn: 'আর-রাহীম', meaningEn: 'The Most Merciful', meaningBn: 'অসীম দয়ালু', tajweed: 'madd' },
+        ],
+      },
+      {
+        ayahNum: 4,
+        fullArabic: 'مٰلِكِ يَوْمِ الدِّيْنِ',
+        words: [
+          { arabic: 'مٰلِكِ', readEn: 'Maaliki', readBn: 'মালিকি', meaningEn: 'Master of', meaningBn: 'অধিপতি', tajweed: 'madd' },
+          { arabic: 'يَوْمِ', readEn: 'Yawmi', readBn: 'ইয়াওমি', meaningEn: 'the Day of', meaningBn: 'দিনের' },
+          { arabic: 'الدِّيْنِ', readEn: 'Ad-Deen', readBn: 'আদ-দীন', meaningEn: 'Judgment', meaningBn: 'প্রতিফল/বিচারের', tajweed: 'madd' },
+        ],
+      },
+      {
+        ayahNum: 5,
         fullArabic: 'إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِيْنُ',
         words: [
           { arabic: 'إِيَّاكَ', readEn: 'Iyyaaka', readBn: 'ইয়্যাকা', meaningEn: 'You alone', meaningBn: 'আপনারই', tajweed: 'madd' },
           { arabic: 'نَعْبُدُ', readEn: 'Na‘budu', readBn: 'না‘বুদু', meaningEn: 'we worship', meaningBn: 'আমরা ইবাদত করি' },
           { arabic: 'وَإِيَّاكَ', readEn: 'Wa iyyaaka', readBn: 'ওয়া ইয়্যাকা', meaningEn: 'and You alone', meaningBn: 'এবং আপনারই', tajweed: 'madd' },
           { arabic: 'نَسْتَعِيْنُ', readEn: 'Nasta‘een', readBn: 'নাস্তা‘ঈন', meaningEn: 'we seek help', meaningBn: 'সাহায্য চাই', tajweed: 'madd' },
+        ],
+      },
+      {
+        ayahNum: 6,
+        fullArabic: 'اهْدِنَا الصِّرَاطَ الْمُسْتَقِيْمَ',
+        words: [
+          { arabic: 'اهْدِنَا', readEn: 'Ihdinaa', readBn: 'ইহদিনা', meaningEn: 'Guide us', meaningBn: 'আমাদের পথ দেখান', tajweed: 'madd' },
+          { arabic: 'الصِّرَاطَ', readEn: 'As-Siraatal', readBn: 'আস-সিরাতাল', meaningEn: 'to the path', meaningBn: 'পথে', tajweed: 'madd' },
+          { arabic: 'الْمُسْتَقِيْمَ', readEn: 'Mustaqeem', readBn: 'মুস্তাকীম', meaningEn: 'the straight', meaningBn: 'সরল/সঠিক', tajweed: 'madd' },
+        ],
+      },
+      {
+        ayahNum: 7,
+        fullArabic: 'صِرَاطَ الَّذِيْنَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوْبِ عَلَيْهِمْ وَلَا الضَّآلِّيْنَ',
+        words: [
+          { arabic: 'صِرَاطَ', readEn: 'Siraata', readBn: 'সিরাতা', meaningEn: 'The path of', meaningBn: 'পথ', tajweed: 'madd' },
+          { arabic: 'الَّذِيْنَ', readEn: 'Alladheena', readBn: 'আল্লাযীনা', meaningEn: 'those', meaningBn: 'তাদের', tajweed: 'madd' },
+          { arabic: 'أَنْعَمْتَ', readEn: 'An‘amta', readBn: 'আন‘আমতা', meaningEn: 'You favored', meaningBn: 'আপনি অনুগ্রহ করেছেন' },
+          { arabic: 'عَلَيْهِمْ', readEn: '‘Alayhim', readBn: '‘আলাইহিম', meaningEn: 'upon them', meaningBn: 'তাদের ওপর' },
+          { arabic: 'غَيْرِ', readEn: 'Ghayril', readBn: 'গাইরিল', meaningEn: 'not of', meaningBn: 'নয়' },
+          { arabic: 'الْمَغْضُوْبِ', readEn: 'Maghdoobi', readBn: 'মাগদূবি', meaningEn: 'those who earned anger', meaningBn: 'অভিশপ্তদের', tajweed: 'madd' },
+          { arabic: 'عَلَيْهِمْ', readEn: '‘Alayhim', readBn: '‘আলাইহিম', meaningEn: 'upon them', meaningBn: 'তাদের ওপর' },
+          { arabic: 'وَلَا', readEn: 'Wa laa', readBn: 'ওয়া লা', meaningEn: 'and not', meaningBn: 'এবং না' },
+          { arabic: 'الضَّآلِّيْنَ', readEn: 'Ad-Daalleen', readBn: 'আদ-দ্বাল্লীন', meaningEn: 'those who went astray', meaningBn: 'পথভ্রষ্টদের', tajweed: 'madd' },
         ],
       },
     ],
@@ -1172,6 +1213,17 @@ export const PRACTICE_SURAHS: PracticeSurah[] = [
           { arabic: 'يُوْلَدْ', readEn: 'Yoolad', readBn: 'ইয়ূলাদ‌্', meaningEn: 'is He born', meaningBn: 'জন্ম নিয়েছেন', tajweed: 'qalqalah' },
         ],
       },
+      {
+        ayahNum: 4,
+        fullArabic: 'وَلَمْ يَكُنْ لَّهُ كُفُوًا أَحَدٌ',
+        words: [
+          { arabic: 'وَلَمْ', readEn: 'Wa lam', readBn: 'ওয়া লাম্', meaningEn: 'And not', meaningBn: 'এবং না' },
+          { arabic: 'يَكُنْ', readEn: 'Yakun', readBn: 'ইয়াকুন', meaningEn: 'is there', meaningBn: 'রয়েছে' },
+          { arabic: 'لَّهُ', readEn: 'Lahoo', readBn: 'লাহু', meaningEn: 'to Him', meaningBn: 'তাঁর' },
+          { arabic: 'كُفُوًا', readEn: 'Kufuwan', readBn: 'কুফুওয়ান', meaningEn: 'equivalent', meaningBn: 'সমতুল্য' },
+          { arabic: 'أَحَدٌ', readEn: 'Ahad', readBn: 'আহাদ্', meaningEn: 'anyone', meaningBn: 'কেউই', tajweed: 'qalqalah' },
+        ],
+      },
     ],
   },
   {
@@ -1198,6 +1250,39 @@ export const PRACTICE_SURAHS: PracticeSurah[] = [
           { arabic: 'شَرِّ', readEn: 'Sharri', readBn: 'শাররি', meaningEn: 'the evil of', meaningBn: 'অনিষ্ট' },
           { arabic: 'مَا', readEn: 'Maa', readBn: 'মা-', meaningEn: 'that which', meaningBn: 'যা কিছু', tajweed: 'madd' },
           { arabic: 'خَلَقَ', readEn: 'Khalaq', readBn: 'খালাক্ব্', meaningEn: 'He created', meaningBn: 'তিনি সৃষ্টি করেছেন', tajweed: 'qalqalah' },
+        ],
+      },
+      {
+        ayahNum: 3,
+        fullArabic: 'وَمِنْ شَرِّ غَاسِقٍ إِذَا وَقَبَ',
+        words: [
+          { arabic: 'وَمِنْ', readEn: 'Wa min', readBn: 'ওয়া মিন', meaningEn: 'And from', meaningBn: 'এবং থেকে', tajweed: 'ghunnah' },
+          { arabic: 'شَرِّ', readEn: 'Sharri', readBn: 'শাররি', meaningEn: 'the evil of', meaningBn: 'অনিষ্ট' },
+          { arabic: 'غَاسِقٍ', readEn: 'Ghaasiqin', readBn: 'গাসিক্বিন', meaningEn: 'darkness', meaningBn: 'অন্ধকারের', tajweed: 'madd' },
+          { arabic: 'إِذَا', readEn: 'Idhaa', readBn: 'ইযা', meaningEn: 'when', meaningBn: 'যখন', tajweed: 'madd' },
+          { arabic: 'وَقَبَ', readEn: 'Waqab', readBn: 'ওয়াক্বাব', meaningEn: 'it settles', meaningBn: 'গভীর হয়', tajweed: 'qalqalah' },
+        ],
+      },
+      {
+        ayahNum: 4,
+        fullArabic: 'وَمِنْ شَرِّ النَّفّٰثٰتِ فِي الْعُقَدِ',
+        words: [
+          { arabic: 'وَمِنْ', readEn: 'Wa min', readBn: 'ওয়া মিন', meaningEn: 'And from', meaningBn: 'এবং থেকে', tajweed: 'ghunnah' },
+          { arabic: 'شَرِّ', readEn: 'Sharri', readBn: 'শাররি', meaningEn: 'the evil of', meaningBn: 'অনিষ্ট' },
+          { arabic: 'النَّفّٰثٰتِ', readEn: 'An-Naffaathaati', readBn: 'আন-নাফফাছাতি', meaningEn: 'blowers in', meaningBn: 'ফুঁকদানকারিণীদের', tajweed: 'ghunnah' },
+          { arabic: 'فِي', readEn: 'Fil', readBn: 'ফিল', meaningEn: 'into the', meaningBn: 'মধ্যে' },
+          { arabic: 'الْعُقَدِ', readEn: '‘Uqad', readBn: '‘উক্বাদ', meaningEn: 'knots', meaningBn: 'গিঁটের', tajweed: 'qalqalah' },
+        ],
+      },
+      {
+        ayahNum: 5,
+        fullArabic: 'وَمِنْ شَرِّ حَاسِدٍ إِذَا حَسَدَ',
+        words: [
+          { arabic: 'وَمِنْ', readEn: 'Wa min', readBn: 'ওয়া মিন', meaningEn: 'And from', meaningBn: 'এবং থেকে', tajweed: 'ghunnah' },
+          { arabic: 'شَرِّ', readEn: 'Sharri', readBn: 'শাররি', meaningEn: 'the evil of', meaningBn: 'অনিষ্ট' },
+          { arabic: 'حَاسِدٍ', readEn: 'Haasidin', readBn: 'হাসিদিন', meaningEn: 'an envier', meaningBn: 'হিংসুকের', tajweed: 'madd' },
+          { arabic: 'إِذَا', readEn: 'Idhaa', readBn: 'ইযা', meaningEn: 'when', meaningBn: 'যখন', tajweed: 'madd' },
+          { arabic: 'حَسَدَ', readEn: 'Hasad', readBn: 'হাসাদ', meaningEn: 'he envies', meaningBn: 'সে হিংসা করে', tajweed: 'qalqalah' },
         ],
       },
     ],
@@ -1232,6 +1317,36 @@ export const PRACTICE_SURAHS: PracticeSurah[] = [
         words: [
           { arabic: 'إِلٰهِ', readEn: 'Ilaahi', readBn: 'ইলাহি', meaningEn: 'God of', meaningBn: 'উপাস্য', tajweed: 'madd' },
           { arabic: 'النَّاسِ', readEn: 'An-Naas', readBn: 'আন্‌নাস', meaningEn: 'mankind', meaningBn: 'মানুষের', tajweed: 'ghunnah' },
+        ],
+      },
+      {
+        ayahNum: 4,
+        fullArabic: 'مِنْ شَرِّ الْوَسْوَاسِ الْخَنَّاسِ',
+        words: [
+          { arabic: 'مِنْ', readEn: 'Min', readBn: 'মিন্', meaningEn: 'From', meaningBn: 'থেকে', tajweed: 'ghunnah' },
+          { arabic: 'شَرِّ', readEn: 'Sharri', readBn: 'শাররি', meaningEn: 'the evil of', meaningBn: 'অনিষ্ট' },
+          { arabic: 'الْوَسْوَاسِ', readEn: 'Al-Waswaasil', readBn: 'আল-ওয়াসওয়াসিল', meaningEn: 'the whisperer', meaningBn: 'কুমন্ত্রণাদাতার', tajweed: 'madd' },
+          { arabic: 'الْخَنَّاسِ', readEn: 'Khannaas', readBn: 'খান্নাস', meaningEn: 'who withdraws', meaningBn: 'আত্মগোপনকারী', tajweed: 'ghunnah' },
+        ],
+      },
+      {
+        ayahNum: 5,
+        fullArabic: 'الَّذِيْ يُوَسْوِسُ فِيْ صُدُوْرِ النَّاسِ',
+        words: [
+          { arabic: 'الَّذِيْ', readEn: 'Alladhee', readBn: 'আল্লাযী', meaningEn: 'Who', meaningBn: 'যে', tajweed: 'madd' },
+          { arabic: 'يُوَسْوِسُ', readEn: 'Yuwaswisu', readBn: 'ইউওয়াসওয়িসু', meaningEn: 'whispers', meaningBn: 'কুমন্ত্রণা দেয়' },
+          { arabic: 'فِيْ', readEn: 'Fee', readBn: 'ফী', meaningEn: 'into', meaningBn: 'মধ্যে', tajweed: 'madd' },
+          { arabic: 'صُدُوْرِ', readEn: 'Sudoorin', readBn: 'সুদূরিন', meaningEn: 'the chests of', meaningBn: 'অন্তরসমূহে', tajweed: 'madd' },
+          { arabic: 'النَّاسِ', readEn: 'Naas', readBn: 'নাস', meaningEn: 'mankind', meaningBn: 'মানুষের', tajweed: 'ghunnah' },
+        ],
+      },
+      {
+        ayahNum: 6,
+        fullArabic: 'مِنَ الْجِنَّةِ وَالنَّاسِ',
+        words: [
+          { arabic: 'مِنَ', readEn: 'Minal', readBn: 'মিনাল', meaningEn: 'From among', meaningBn: 'মধ্য থেকে' },
+          { arabic: 'الْجِنَّةِ', readEn: 'Jinnati', readBn: 'জিন্নতি', meaningEn: 'the jinn', meaningBn: 'জিন', tajweed: 'ghunnah' },
+          { arabic: 'وَالنَّاسِ', readEn: 'Wan-Naas', readBn: 'ওয়ান-নাস', meaningEn: 'and mankind', meaningBn: 'ও মানুষের', tajweed: 'ghunnah' },
         ],
       },
     ],

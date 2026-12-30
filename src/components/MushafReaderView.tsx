@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -52,6 +52,7 @@ export interface MushafReaderViewProps {
   onOpenDownloads: () => void;
   isFullscreen?: boolean;
   onExitFullscreen?: () => void;
+  refreshToken?: number;
 }
 
 type JumpTab = 'para' | 'surah' | 'page';
@@ -59,6 +60,7 @@ type CurlMode = 'idle' | 'forward' | 'backward';
 
 const STORAGE_KEY_HAFEZI = '@noor_salah_mushaf_page_hafezi';
 const STORAGE_KEY_MADINAH = '@noor_salah_mushaf_page_madinah';
+const STORAGE_KEY_FONT_SIZE = '@noor_salah_mushaf_font_size';
 const ARABIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
 
 function toArabicDigits(num: number): string {
@@ -86,6 +88,7 @@ interface MushafPageSheetProps {
   imgLoading: boolean;
   imgError: boolean;
   isPageLoaded: boolean;
+  reloadTick: number;
   onLoadStart: (pageNum: number) => void;
   onLoadSuccess: (pageNum: number) => void;
   onLoadEnd: (pageNum: number) => void;
@@ -111,6 +114,7 @@ const MushafPageSheet = React.memo(function MushafPageSheet({
   imgLoading,
   imgError,
   isPageLoaded,
+  reloadTick,
   onLoadStart,
   onLoadSuccess,
   onLoadEnd,
@@ -123,6 +127,11 @@ const MushafPageSheet = React.memo(function MushafPageSheet({
     () => (edition === 'hafezi' ? getMushafPageAyahs(targetPage) : null),
     [edition, targetPage]
   );
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [targetPage]);
 
   return (
     <View
@@ -154,6 +163,7 @@ const MushafPageSheet = React.memo(function MushafPageSheet({
             </View>
 
             <ScrollView
+              ref={scrollRef}
               style={styles.hafeziScrollView}
               scrollEnabled={isInteractive}
               nestedScrollEnabled
@@ -251,6 +261,7 @@ const MushafPageSheet = React.memo(function MushafPageSheet({
                 </View>
               ) : (
                 <Image
+                  key={`madinah-${targetPage}-${reloadTick}`}
                   source={{ uri: getMadinahPageUri(targetPage) }}
                   style={styles.madinahImage}
                   resizeMode="contain"
@@ -276,7 +287,9 @@ export function MushafReaderView({
   onOpenDownloads,
   isFullscreen = false,
   onExitFullscreen,
+  refreshToken = 0,
 }: MushafReaderViewProps) {
+  const isFocused = useIsFocused();
   const { colors, isDark } = useAppTheme();
   const { settings, setReadingTheme } = useSettings();
   const palette = getReadingPalette(settings.readingTheme ?? 'default', colors, isDark);
@@ -306,7 +319,10 @@ export function MushafReaderView({
   const [savingPara, setSavingPara] = useState(false);
   const [paraProgress, setParaProgress] = useState({ done: 0, total: 0 });
   const [pageSavedFlag, setPageSavedFlag] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
+  const hydratedRef = useRef(false);
+  const failedPagesRef = useRef<Set<number>>(new Set());
   const cancelRef = useRef({ cancelled: false });
   const rafRef = useRef<number | null>(null);
   const animatingRef = useRef(false);
@@ -392,26 +408,54 @@ export function MushafReaderView({
     [cancelAnimation]
   );
 
-  // Load saved last page for this edition (also refreshes when returning from fullscreen Read screen)
+  // Load saved last page & Hafezi font size (also refreshes when returning from fullscreen)
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      AsyncStorage.getItem(storageKey)
-        .then((val) => {
-          if (!active || !val) return;
-          const parsed = Number.parseInt(val, 10);
-          const target =
-            Number.isFinite(parsed) && parsed >= 1 && parsed <= 604 ? parsed : 1;
-          if (target !== slotsRef.current[activeSlotRef.current]) {
-            goToPage(target);
+      Promise.all([
+        AsyncStorage.getItem(storageKey),
+        AsyncStorage.getItem(STORAGE_KEY_FONT_SIZE),
+      ])
+        .then(([val, fVal]) => {
+          if (!active) return;
+          if (fVal) {
+            const pf = Number.parseInt(fVal, 10);
+            if (Number.isFinite(pf) && pf >= 18 && pf <= 34) setFontSize(pf);
+          }
+          if (val) {
+            const parsed = Number.parseInt(val, 10);
+            const target =
+              Number.isFinite(parsed) && parsed >= 1 && parsed <= 604 ? parsed : 1;
+            if (target !== slotsRef.current[activeSlotRef.current]) {
+              goToPage(target);
+            }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) hydratedRef.current = true;
+        });
       return () => {
         active = false;
       };
     }, [storageKey, goToPage])
   );
+
+  // Persist Hafezi font size
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    AsyncStorage.setItem(STORAGE_KEY_FONT_SIZE, String(fontSize)).catch(() => {});
+  }, [fontSize]);
+
+  // Refresh Madinah saved state & clear error whenever OfflineDownloadsModal finishes changes
+  useEffect(() => {
+    if (refreshToken <= 0 || edition !== 'madinah') return;
+    failedPagesRef.current.clear();
+    loadedPagesRef.current.clear();
+    setImgError(false);
+    setPageSavedFlag(isMadinahPageDownloaded(slotsRef.current[activeSlotRef.current]));
+    setReloadTick((v) => v + 1);
+  }, [refreshToken, edition]);
 
   // Auto-sync Khatam progress after staying on a Mushaf page for 2.5 seconds
   useEffect(() => {
@@ -421,9 +465,11 @@ export function MushafReaderView({
     return () => clearTimeout(khatamTimer);
   }, [page]);
 
-  // Persist current page, keep hidden slot ready & preload neighbors
+  // Persist current page (only after hydration!), keep hidden slot ready & preload neighbors
   useEffect(() => {
-    AsyncStorage.setItem(storageKey, String(page)).catch(() => {});
+    if (hydratedRef.current) {
+      AsyncStorage.setItem(storageKey, String(page)).catch(() => {});
+    }
     setJumpPageInput(String(page));
 
     if (curlMode === 'idle' && page < 604) {
@@ -437,8 +483,9 @@ export function MushafReaderView({
     }
 
     if (edition === 'madinah') {
-      setPageSavedFlag(isMadinahPageDownloaded(page));
-      setImgError(false);
+      const saved = isMadinahPageDownloaded(page);
+      setPageSavedFlag(saved);
+      setImgError(!saved && failedPagesRef.current.has(page));
 
       const neighbors = [page + 1, page + 2, page - 1].filter(
         (p) => p >= 1 && p <= 604 && !loadedPagesRef.current.has(p)
@@ -582,11 +629,13 @@ export function MushafReaderView({
     }
   }, []);
 
-  // Web keyboard arrow support
+  // Web keyboard arrow support (only when screen is focused & user is not typing in an input)
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (jumpOpen) return;
+      const activeTag = document.activeElement?.tagName?.toUpperCase();
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
       if (e.key === 'Escape' && isFullscreen) {
         onExitFullscreen?.();
       } else if (e.key === 'ArrowRight') {
@@ -597,7 +646,7 @@ export function MushafReaderView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [finishTurn, jumpOpen, isFullscreen, onExitFullscreen]);
+  }, [finishTurn, jumpOpen, isFullscreen, onExitFullscreen, isFocused]);
 
   // Native touch swipe handler (horizontal-only so vertical Hafezi scrolling is never blocked)
   const panResponder = useMemo(
@@ -620,9 +669,10 @@ export function MushafReaderView({
         },
         onPanResponderRelease: (_, g) => {
           if (animatingRef.current) return;
-          if (g.dx < -48 || g.vx < -0.3) {
+          const mode = curlModeRef.current;
+          if (mode === 'forward' && (g.dx < -48 || g.vx < -0.3)) {
             finishTurn(1);
-          } else if (g.dx > 48 || g.vx > 0.3) {
+          } else if (mode === 'backward' && (g.dx > 48 || g.vx > 0.3)) {
             finishTurn(-1);
           } else {
             cancelCurlBack();
@@ -685,9 +735,10 @@ export function MushafReaderView({
       const dx = e.clientX - startX;
       const dt = Math.max(16, Date.now() - lastTime);
       const vx = (e.clientX - lastX) / dt;
-      if (dx < -48 || vx < -0.3) {
+      const mode = curlModeRef.current;
+      if (mode === 'forward' && (dx < -48 || vx < -0.3)) {
         finishTurn(1);
-      } else if (dx > 48 || vx > 0.3) {
+      } else if (mode === 'backward' && (dx > 48 || vx > 0.3)) {
         finishTurn(-1);
       } else {
         cancelCurlBack();
@@ -743,7 +794,13 @@ export function MushafReaderView({
         (done, total) => setParaProgress({ done, total }),
         cancelRef.current
       );
-      setPageSavedFlag(isMadinahPageDownloaded(slotsRef.current[activeSlotRef.current]));
+      const savedNow = isMadinahPageDownloaded(slotsRef.current[activeSlotRef.current]);
+      setPageSavedFlag(savedNow);
+      if (savedNow) {
+        for (const p of pages) failedPagesRef.current.delete(p);
+        setImgError(false);
+        setReloadTick((v) => v + 1);
+      }
     } finally {
       setSavingPara(false);
     }
@@ -757,8 +814,10 @@ export function MushafReaderView({
 
   const handleImgLoadSuccess = useCallback((pageNum: number) => {
     loadedPagesRef.current.add(pageNum);
+    failedPagesRef.current.delete(pageNum);
     if (pageNum === slotsRef.current[activeSlotRef.current]) {
       setImgLoading(false);
+      setImgError(false);
     }
   }, []);
 
@@ -769,6 +828,7 @@ export function MushafReaderView({
   }, []);
 
   const handleImgLoadError = useCallback((pageNum: number) => {
+    failedPagesRef.current.add(pageNum);
     if (pageNum === slotsRef.current[activeSlotRef.current]) {
       setImgLoading(false);
       setImgError(true);
@@ -841,6 +901,7 @@ export function MushafReaderView({
             imgLoading={imgLoading}
             imgError={imgError}
             isPageLoaded={loadedPagesRef.current.has(targetPage)}
+            reloadTick={reloadTick}
             onLoadStart={handleImgLoadStart}
             onLoadSuccess={handleImgLoadSuccess}
             onLoadEnd={handleImgLoadEnd}

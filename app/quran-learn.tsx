@@ -17,6 +17,7 @@ import { ArabicTracingPad } from '@/src/components/ArabicTracingPad';
 import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
+import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import {
@@ -179,14 +180,18 @@ export default function QuranLearnScreen() {
 
   // Module 7 quiz state
   const [quizMode, setQuizMode] = useState<'all' | 'missed'>('all');
+  const [sessionQuizPool, setSessionQuizPool] = useState(() => LEARN_QUIZ);
   const [quizIdx, setQuizIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [sessionScore, setSessionScore] = useState(0);
   const [sessionMissed, setSessionMissed] = useState<string[]>([]);
   const [quizFinished, setQuizFinished] = useState(false);
+  const [tracingActive, setTracingActive] = useState(false);
 
+  const { stopAdhan, isPlaying, togglePlayPause } = useAudio();
   const showEn = settings.translationLanguage === 'en' || settings.translationLanguage === 'both';
   const showBn = settings.translationLanguage === 'bn' || settings.translationLanguage === 'both';
+  const displayBn = showBn && !showEn ? true : isBn && showBn;
 
   // Load saved learner progress
   useEffect(() => {
@@ -223,7 +228,16 @@ export default function QuranLearnScreen() {
   }, []);
 
   const speakArabic = (id: string, text: string) => {
-    toggleSpeakText({ id, text, language: 'ar-SA', rate: 0.78 });
+    toggleSpeakText({
+      id,
+      text,
+      language: 'ar-SA',
+      rate: 0.78,
+      onStartCallback: () => {
+        stopAdhan();
+        if (isPlaying) togglePlayPause();
+      },
+    });
   };
 
   const toggleModuleCompleted = (modId: ModuleId) => {
@@ -241,17 +255,17 @@ export default function QuranLearnScreen() {
     });
   };
 
-  const activeQuizPool = useMemo(() => {
-    if (quizMode === 'missed' && progress.missedQuizIds.length > 0) {
-      return LEARN_QUIZ.filter((q) => progress.missedQuizIds.includes(q.id));
-    }
-    return LEARN_QUIZ;
-  }, [quizMode, progress.missedQuizIds]);
+  const activeQuizPool = quizFinished ? sessionQuizPool : sessionQuizPool;
 
   const currentQuestion = activeQuizPool[quizIdx] ?? activeQuizPool[0];
 
   const startQuiz = (mode: 'all' | 'missed') => {
+    const nextPool =
+      mode === 'missed' && progress.missedQuizIds.length > 0
+        ? LEARN_QUIZ.filter((q) => progress.missedQuizIds.includes(q.id))
+        : LEARN_QUIZ;
     setQuizMode(mode);
+    setSessionQuizPool(nextPool.length > 0 ? nextPool : LEARN_QUIZ);
     setQuizIdx(0);
     setSelectedOption(null);
     setSessionScore(0);
@@ -639,8 +653,9 @@ export default function QuranLearnScreen() {
       {/* Interactive Finger-Tracing Pad */}
       <ArabicTracingPad
         letter={selectedLetter.letter}
-        letterName={isBn ? selectedLetter.nameBn : selectedLetter.nameEn}
+        letterName={displayBn ? selectedLetter.nameBn : selectedLetter.nameEn}
         onListen={() => speakArabic(`trace-${selectedLetter.letter}`, selectedLetter.letter)}
+        onDrawingChange={setTracingActive}
       />
 
       {renderMarkDoneButton('shapes')}
@@ -1323,6 +1338,8 @@ export default function QuranLearnScreen() {
         ]}>
         <Pressable
           onPress={() => {
+            stopSpeaking().catch(() => {});
+            setTracingActive(false);
             if (activeModule) {
               setActiveModule(null);
             } else {
@@ -1335,14 +1352,14 @@ export default function QuranLearnScreen() {
         <View style={{ flex: 1 }}>
           <Text style={[styles.navTitle, { color: colors.text }]} numberOfLines={1}>
             {activeMeta
-              ? isBn
+              ? displayBn
                 ? activeMeta.titleBn
                 : activeMeta.titleEn
               : t.learnQuranTitle}
           </Text>
           <Text style={[styles.navSub, { color: colors.textMuted }]} numberOfLines={1}>
             {activeMeta
-              ? isBn
+              ? displayBn
                 ? 'সব লেসনে ফিরতে ← চাপুন'
                 : 'Tap ← for all lessons'
               : t.learnQuranSub}
@@ -1352,6 +1369,7 @@ export default function QuranLearnScreen() {
       </View>
 
       <ScrollView
+        scrollEnabled={!tracingActive}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
         {activeModule === null ? renderHub() : null}

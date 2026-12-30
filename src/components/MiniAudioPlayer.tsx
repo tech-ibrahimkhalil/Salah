@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -22,6 +22,7 @@ export function MiniAudioPlayer() {
     isLoading,
     currentTime,
     duration,
+    audioError,
     togglePlayPause,
     stopQuran,
     nextVerse,
@@ -33,11 +34,27 @@ export function MiniAudioPlayer() {
     cyclePlaybackRate,
   } = useAudio();
   const { colors } = useAppTheme();
+  const pathname = usePathname();
 
   if (!quranTrack) return null;
 
   const reciter = getReciter(quranTrack.reciterId);
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
+
+  const handleOpenSurah = () => {
+    const target = {
+      pathname: '/surah/[id]' as const,
+      params:
+        quranTrack.mode === 'verse' && quranTrack.ayahNumber
+          ? { id: String(quranTrack.surahNumber), ayah: String(quranTrack.ayahNumber) }
+          : { id: String(quranTrack.surahNumber) },
+    };
+    if (pathname.startsWith('/surah/')) {
+      router.replace(target);
+    } else {
+      router.push(target);
+    }
+  };
 
   return (
     <View
@@ -55,12 +72,7 @@ export function MiniAudioPlayer() {
 
       <View style={styles.row}>
         <Pressable
-          onPress={() =>
-            router.push({
-              pathname: '/surah/[id]',
-              params: { id: String(quranTrack.surahNumber) },
-            })
-          }
+          onPress={handleOpenSurah}
           style={styles.infoArea}>
           <View style={styles.iconCircle}>
             <Ionicons name="book" size={16} color="#064E3B" />
@@ -73,13 +85,25 @@ export function MiniAudioPlayer() {
                 : ' • Full Surah'}
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={[styles.subtitle, { flexShrink: 1 }]} numberOfLines={1}>
-                {reciter.name}
-                {duration > 0 ? `  (${formatSecs(currentTime)} / ${formatSecs(duration)})` : ''}
+              <Text
+                style={[
+                  styles.subtitle,
+                  { flexShrink: 1 },
+                  audioError ? { color: '#FCD34D' } : null,
+                ]}
+                numberOfLines={1}>
+                {audioError
+                  ? audioError
+                  : `${reciter.name}${
+                      duration > 0 ? `  (${formatSecs(currentTime)} / ${formatSecs(duration)})` : ''
+                    }`}
               </Text>
               {sleepTimerMode !== 'off' ? (
                 <Pressable
-                  onPress={() => setSleepTimer('off')}
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    setSleepTimer('off');
+                  }}
                   hitSlop={6}
                   accessibilityRole="button"
                   accessibilityLabel="Cancel sleep timer"

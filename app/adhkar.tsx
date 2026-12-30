@@ -70,6 +70,11 @@ export default function AdhkarScreen() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countsRef = useRef<{
+    morning: Record<string, number>;
+    evening: Record<string, number>;
+  }>({ morning: {}, evening: {} });
 
   const list = mode === 'morning' ? MORNING_ADHKAR : EVENING_ADHKAR;
   const safeIndex = Math.max(0, Math.min(list.length - 1, index));
@@ -85,10 +90,12 @@ export default function AdhkarScreen() {
         if (!raw) return;
         const parsed = JSON.parse(raw) as StoredAdhkarState;
         if (parsed.dateKey === today) {
-          setCounts({
+          const nextCounts = {
             morning: parsed.morning ?? {},
             evening: parsed.evening ?? {},
-          });
+          };
+          countsRef.current = nextCounts;
+          setCounts(nextCounts);
         }
       })
       .catch(() => {})
@@ -111,6 +118,7 @@ export default function AdhkarScreen() {
       unsub();
       stopSpeaking().catch(() => {});
       if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -127,15 +135,23 @@ export default function AdhkarScreen() {
     stopSpeaking().catch(() => {});
   };
 
+  const navigateTo = (nextIdx: number) => {
+    if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+    setIndex(Math.max(0, Math.min(list.length - 1, nextIdx)));
+    stopSpeaking().catch(() => {});
+  };
+
   const handleCountTap = useCallback(() => {
     const item = list[safeIndex];
     if (!item) return;
-    const prev = counts[mode][item.id] ?? 0;
+    const modeMap = countsRef.current[mode];
+    const prev = modeMap[item.id] ?? 0;
     if (prev >= item.targetCount) return;
 
     const next = prev + 1;
-    const updatedMode = { ...counts[mode], [item.id]: next };
-    setCounts((c) => ({ ...c, [mode]: updatedMode }));
+    const updatedMode = { ...modeMap, [item.id]: next };
+    countsRef.current = { ...countsRef.current, [mode]: updatedMode };
+    setCounts((c) => ({ ...c, [mode]: { ...c[mode], [item.id]: next } }));
 
     if (next >= item.targetCount) {
       if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
@@ -146,15 +162,20 @@ export default function AdhkarScreen() {
           const candidate = list[candidateIdx];
           if ((updatedMode[candidate.id] ?? 0) < candidate.targetCount) {
             setIndex(candidateIdx);
+            stopSpeaking().catch(() => {});
             return;
           }
         }
       }, 450);
     }
-  }, [counts, list, mode, safeIndex]);
+  }, [list, mode, safeIndex]);
 
   const handleResetItem = () => {
     if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+    countsRef.current = {
+      ...countsRef.current,
+      [mode]: { ...countsRef.current[mode], [current.id]: 0 },
+    };
     setCounts((c) => ({
       ...c,
       [mode]: { ...c[mode], [current.id]: 0 },
@@ -163,8 +184,10 @@ export default function AdhkarScreen() {
 
   const handleResetMode = () => {
     if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+    countsRef.current = { ...countsRef.current, [mode]: {} };
     setCounts((c) => ({ ...c, [mode]: {} }));
     setIndex(0);
+    stopSpeaking().catch(() => {});
   };
 
   const handleCopy = async () => {
@@ -182,7 +205,11 @@ export default function AdhkarScreen() {
     try {
       await Clipboard.setStringAsync(text);
       setCopiedId(current.id);
-      setTimeout(() => setCopiedId((prev) => (prev === current.id ? null : prev)), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(
+        () => setCopiedId((prev) => (prev === current.id ? null : prev)),
+        1500
+      );
     } catch {}
   };
 
@@ -319,7 +346,7 @@ export default function AdhkarScreen() {
               return (
                 <Pressable
                   key={item.id}
-                  onPress={() => setIndex(idx)}
+                  onPress={() => navigateTo(idx)}
                   style={[
                     styles.stepDot,
                     {
@@ -509,7 +536,7 @@ export default function AdhkarScreen() {
         {/* Tactile Circular Tap-to-Count Section (ZERO vibration) */}
         <View style={styles.counterSection}>
           <Pressable
-            onPress={() => setIndex((i) => Math.max(0, i - 1))}
+            onPress={() => navigateTo(safeIndex - 1)}
             disabled={safeIndex === 0}
             style={[
               styles.navCircleBtn,
@@ -575,7 +602,7 @@ export default function AdhkarScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => setIndex((i) => Math.min(list.length - 1, i + 1))}
+            onPress={() => navigateTo(safeIndex + 1)}
             disabled={safeIndex === list.length - 1}
             style={[
               styles.navCircleBtn,

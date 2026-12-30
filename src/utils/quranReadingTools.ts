@@ -67,7 +67,19 @@ function isArabicLetter(ch: string): boolean {
   return (
     (code >= 0x0621 && code <= 0x063a) ||
     (code >= 0x0641 && code <= 0x064a) ||
-    code === 0x0671
+    code === 0x066e || // ٮ dotless beh (Indo-Pak)
+    code === 0x0671 || // ٱ alif wasla
+    code === 0x067e || // پ
+    code === 0x0686 || // چ
+    code === 0x0698 || // ژ
+    code === 0x06a9 || // ک keheh (Indo-Pak kaf)
+    code === 0x06aa || // ڪ swash kaf (Indo-Pak)
+    code === 0x06af || // گ
+    code === 0x06be || // ھ heh doachashmee
+    code === 0x06c1 || // ہ heh goal
+    code === 0x06c3 || // ۃ teh marbuta goal
+    code === 0x06cc || // ی farsi yeh (Indo-Pak ya)
+    code === 0x06d2 // ے yeh barree
   );
 }
 
@@ -128,11 +140,19 @@ export function tokenizeTajweed(arabic: string): TajweedSegment[] {
       continue;
     }
 
-    // 3. Noon Sakinah / Tanween before Idgham, Iqlab, or Ikhfa letters
+    // 3. Noon Sakinah / Tanween before Idgham, Iqlab (ۢ/ۭ), or Ikhfa letters
+    const isIqlab =
+      c.base === 'ن' && (c.marks.includes('\u06E2') || c.marks.includes('\u06ED'));
+    if (isIqlab) {
+      rules[i] = 'ghunnah';
+      continue;
+    }
+
     const isNoonSakin = c.base === 'ن' && (isSukoon(c.marks) || c.marks === '');
     const hasTanween = isTanween(c.marks);
     if (isNoonSakin || hasTanween) {
       let nextIdx = i + 1;
+      let crossedSpace = false;
       // Skip decorative alif/ya carrier after fathatan or whitespace
       while (
         nextIdx < clusters.length &&
@@ -142,11 +162,18 @@ export function tokenizeTajweed(arabic: string): TajweedSegment[] {
             (clusters[nextIdx].base === 'ا' || clusters[nextIdx].base === 'ى') &&
             clusters[nextIdx].marks === ''))
       ) {
+        if (clusters[nextIdx].isSpace) crossedSpace = true;
         nextIdx++;
       }
       if (nextIdx < clusters.length) {
         const nextBase = clusters[nextIdx].base;
-        if (GHUNNAH_NEXT_LETTERS.has(nextBase)) {
+        // Izhar Mutlaq: explicit noon sakinah before ي or و inside the same word (e.g. دُنْيَا, بُنْيَان)
+        const isIzharMutlaq =
+          isNoonSakin &&
+          !crossedSpace &&
+          isSukoon(c.marks) &&
+          (nextBase === 'ي' || nextBase === 'ى' || nextBase === 'و');
+        if (!isIzharMutlaq && GHUNNAH_NEXT_LETTERS.has(nextBase)) {
           rules[i] = 'ghunnah';
           continue;
         }
@@ -176,26 +203,9 @@ export function tokenizeTajweed(arabic: string): TajweedSegment[] {
 
 const EXACT_WORD_EN: Record<string, string> = {
   بسم: 'Bismi',
-  الله: 'Allahi',
   اللهم: 'Allahumma',
-  الرحمن: 'Ar-Rahmani',
-  الرحيم: 'Ar-Rahimi',
-  رب: 'Rabbi',
-  العالمين: 'Al-‘Alamin',
-  الحمد: 'Al-Hamdu',
   لله: 'Lillahi',
-  مالك: 'Maliki',
-  ملك: 'Maliki',
-  يوم: 'Yawmi',
-  الدين: 'Ad-Din',
-  إياك: 'Iyyaka',
-  نعبد: 'Na‘budu',
-  نستعين: 'Nasta‘in',
-  اهدنا: 'Ihdina',
-  الصراط: 'As-Sirata',
-  المستقيم: 'Al-Mustaqim',
   في: 'fi',
-  من: 'min',
   على: '‘ala',
   إلى: 'ila',
   عن: '‘an',
@@ -204,14 +214,10 @@ const EXACT_WORD_EN: Record<string, string> = {
   هم: 'hum',
   لا: 'la',
   ما: 'ma',
-  إن: 'inna',
-  أن: 'an',
   الذي: 'alladhi',
   الذين: 'alladhina',
-  والله: 'Wallahu',
   قل: 'Qul',
   يا: 'Ya',
-  و: 'wa',
   ثم: 'thumma',
   كان: 'kana',
   الم: 'Alif-Lam-Meem',
@@ -231,26 +237,9 @@ const EXACT_WORD_EN: Record<string, string> = {
 
 const EXACT_WORD_BN: Record<string, string> = {
   بسم: 'বিসমি',
-  الله: 'আল্লাহি',
   اللهم: 'আল্লাহুম্মা',
-  الرحمن: 'আর-রাহমানি',
-  الرحيم: 'আর-রাহীমি',
-  رب: 'রাব্বি',
-  العالمين: 'আল-আলামীন',
-  الحمد: 'আল-হামদু',
   لله: 'লিল্লাহি',
-  مالك: 'মালিকি',
-  ملك: 'মালিকি',
-  يوم: 'ইয়াওমি',
-  الدين: 'আদ-দীন',
-  إياك: 'ইয়্যাকা',
-  نعبد: 'না‘বুদু',
-  نستعين: 'নাস্তা‘ঈন',
-  اهدنا: 'ইহদিনা',
-  الصراط: 'আস-সিরাতা',
-  المستقيم: 'আল-মুস্তাকীম',
   في: 'ফী',
-  من: 'মিন',
   على: '‘আলা',
   إلى: 'ইলা',
   عن: '‘আন',
@@ -259,14 +248,10 @@ const EXACT_WORD_BN: Record<string, string> = {
   هم: 'হুম',
   لا: 'লা',
   ما: 'মা',
-  إن: 'ইন্না',
-  أن: 'আন',
   الذي: 'আল্লাযী',
   الذين: 'আল্লাযীনা',
-  والله: 'ওয়াল্লাহু',
   قل: 'কুল',
   يا: 'ইয়া',
-  و: 'ওয়া',
   ثم: 'ছুম্মা',
   كان: 'কানা',
   الم: 'আলিফ-লাম-মীম',
@@ -294,16 +279,21 @@ const LETTER_EN: Record<string, string> = {
   ا: 'a',
   ٱ: 'a',
   ب: 'b',
+  ٮ: 'b',
+  پ: 'p',
   ة: 'h',
+  ۃ: 'h',
   ت: 't',
   ث: 'th',
   ج: 'j',
+  چ: 'ch',
   ح: 'h',
   خ: 'kh',
   د: 'd',
   ذ: 'dh',
   ر: 'r',
   ز: 'z',
+  ژ: 'zh',
   س: 's',
   ش: 'sh',
   ص: 's',
@@ -315,13 +305,20 @@ const LETTER_EN: Record<string, string> = {
   ف: 'f',
   ق: 'q',
   ك: 'k',
+  ک: 'k',
+  ڪ: 'k',
+  گ: 'g',
   ل: 'l',
   م: 'm',
   ن: 'n',
   ه: 'h',
+  ہ: 'h',
+  ھ: 'h',
   و: 'w',
   ى: 'a',
   ي: 'y',
+  ی: 'y',
+  ے: 'e',
 };
 
 const LETTER_BN_CONS: Record<string, string> = {
@@ -334,16 +331,21 @@ const LETTER_BN_CONS: Record<string, string> = {
   ا: 'আ',
   ٱ: 'আ',
   ب: 'ব',
+  ٮ: 'ব',
+  پ: 'প',
   ة: 'হ',
+  ۃ: 'হ',
   ت: 'ত',
   ث: 'ছ',
   ج: 'জ',
+  چ: 'চ',
   ح: 'হ',
   خ: 'খ',
   د: 'দ',
   ذ: 'য',
   ر: 'র',
   ز: 'য',
+  ژ: 'ঝ',
   س: 'স',
   ش: 'শ',
   ص: 'স',
@@ -355,13 +357,20 @@ const LETTER_BN_CONS: Record<string, string> = {
   ف: 'ফ',
   ق: 'ক',
   ك: 'ক',
+  ک: 'ক',
+  ڪ: 'ক',
+  گ: 'গ',
   ل: 'ল',
   م: 'ম',
   ن: 'ন',
   ه: 'হ',
+  ہ: 'হ',
+  ھ: 'হ',
   و: 'ও',
   ى: 'আ',
   ي: 'ইয়',
+  ی: 'ইয়',
+  ے: 'এ',
 };
 
 const BN_VOWEL_SIGN = {
@@ -380,8 +389,14 @@ function stripDiacriticsForLookup(word: string): string {
     if (isCombiningMark(ch) || ch === TATWEEL) continue;
     if (ch === 'ٱ' || ch === 'أ' || ch === 'إ' || ch === 'آ') {
       out += 'ا';
-    } else if (ch === 'ى') {
+    } else if (ch === 'ى' || ch === 'ی') {
       out += 'ي';
+    } else if (ch === 'ک' || ch === 'ڪ') {
+      out += 'ك';
+    } else if (ch === 'ہ' || ch === 'ھ') {
+      out += 'ه';
+    } else if (ch === 'ۃ') {
+      out += 'ة';
     } else {
       out += ch;
     }
@@ -389,7 +404,80 @@ function stripDiacriticsForLookup(word: string): string {
   return out;
 }
 
+function getAllahWord(rawWord: string, mode: 'en' | 'bn'): string | null {
+  const bare = stripDiacriticsForLookup(rawWord);
+  if (bare !== 'الله' && bare !== 'والله' && bare !== 'فالله' && bare !== 'تالله') {
+    return null;
+  }
+  const clusters = splitClusters(rawWord).filter(
+    (c) => c.base !== TATWEEL && isArabicLetter(c.base)
+  );
+  const lastMarks = clusters[clusters.length - 1]?.marks ?? '';
+  const suffixEn = lastMarks.includes(KASRA)
+    ? 'i'
+    : lastMarks.includes(FATHA)
+    ? 'a'
+    : lastMarks.includes(DAMMA)
+    ? 'u'
+    : 'u';
+  const suffixBn = lastMarks.includes(KASRA)
+    ? 'ি'
+    : lastMarks.includes(FATHA)
+    ? 'া'
+    : 'ু';
+  const prefixEn = bare.startsWith('و')
+    ? 'Wallāh'
+    : bare.startsWith('ف')
+    ? 'Fallāh'
+    : bare.startsWith('ت')
+    ? 'Tallāh'
+    : 'Allāh';
+  const prefixBn = bare.startsWith('و')
+    ? 'ওয়াল্লাহ'
+    : bare.startsWith('ف')
+    ? 'ফাল্লাহ'
+    : bare.startsWith('ت')
+    ? 'তাল্লাহ'
+    : 'আল্লাহ';
+  return mode === 'bn' ? `${prefixBn}${suffixBn}` : `${prefixEn}${suffixEn}`;
+}
+
+function isDefiniteArticleStart(clusters: GlyphCluster[]): boolean {
+  if (clusters.length < 3) return false;
+  const c0 = clusters[0];
+  const c1 = clusters[1];
+  const isAlifWaslaOrPlainAlif =
+    c0.base === 'ٱ' ||
+    (c0.base === 'ا' &&
+      !c0.marks.includes(KASRA) &&
+      !c0.marks.includes(FATHA) &&
+      !c0.marks.includes(DAMMA));
+  const isUnvowelledLam =
+    c1.base === 'ل' &&
+    !c1.marks.includes(FATHA) &&
+    !c1.marks.includes(KASRA) &&
+    !c1.marks.includes(DAMMA) &&
+    !c1.marks.includes(SHADDA);
+  return isAlifWaslaOrPlainAlif && isUnvowelledLam;
+}
+
+function isShortVowelOnAlif(c: GlyphCluster): boolean {
+  return (
+    c.base === 'ا' ||
+    c.base === 'ٱ' ||
+    c.base === 'أ' ||
+    c.base === 'إ' ||
+    c.base === 'آ'
+  );
+}
+
+function isYaLetter(base: string): boolean {
+  return base === 'ي' || base === 'ی' || base === 'ى';
+}
+
 function transliterateWordEn(rawWord: string): string {
+  const allah = getAllahWord(rawWord, 'en');
+  if (allah) return allah;
   const bare = stripDiacriticsForLookup(rawWord);
   if (EXACT_WORD_EN[bare]) return EXACT_WORD_EN[bare];
 
@@ -400,16 +488,14 @@ function transliterateWordEn(rawWord: string): string {
 
   let out = '';
   let idx = 0;
+  let skipShaddaAtIdx = -1;
 
-  // Handle definite article ال / وَال / فَال
-  if (
-    clusters.length >= 3 &&
-    (clusters[0].base === 'ا' || clusters[0].base === 'ٱ') &&
-    clusters[1].base === 'ل'
-  ) {
+  // Handle definite article ال only when unvowelled (prevents mangling اِلٰهَ / اِلَّا)
+  if (isDefiniteArticleStart(clusters)) {
     const nextLetter = clusters[2].base;
     if (SUN_LETTERS.has(nextLetter)) {
       out += `a${LETTER_EN[nextLetter] ?? ''}-`;
+      skipShaddaAtIdx = 2;
     } else {
       out += 'al-';
     }
@@ -420,7 +506,7 @@ function transliterateWordEn(rawWord: string): string {
     const c = clusters[idx];
     const next = clusters[idx + 1];
     const prev = clusters[idx - 1];
-    const hasShadda = c.marks.includes(SHADDA);
+    const hasShadda = c.marks.includes(SHADDA) && idx !== skipShaddaAtIdx;
     const hasFatha = c.marks.includes(FATHA) || c.marks.includes(DAGGER_ALIF);
     const hasKasra = c.marks.includes(KASRA);
     const hasDamma = c.marks.includes(DAMMA);
@@ -449,7 +535,7 @@ function transliterateWordEn(rawWord: string): string {
     }
     if (
       idx > 0 &&
-      c.base === 'ي' &&
+      isYaLetter(c.base) &&
       (c.marks === '' || isSukoon(c.marks)) &&
       prev &&
       prev.marks.includes(KASRA)
@@ -457,15 +543,24 @@ function transliterateWordEn(rawWord: string): string {
       continue;
     }
 
-    // Bare alif at start or after prefix
-    if (c.base === 'ا' || c.base === 'ٱ') {
-      if (hasKasra) out += 'i';
+    // Bare alif / hamza-bearing alif (emit vowel once — never "aahadun" / "iilāha")
+    if (isShortVowelOnAlif(c)) {
+      if (c.base === 'آ' || c.marks.includes(MADDAH)) out += 'ā';
+      else if (hasFathatan) out += 'an';
+      else if (hasKasratan) out += 'in';
+      else if (hasDammatan) out += 'un';
+      else if (c.base === 'إ' || hasKasra) out += 'i';
       else if (hasDamma) out += 'u';
+      else if (c.marks.includes(DAGGER_ALIF)) out += 'ā';
       else out += 'a';
       continue;
     }
 
-    const cons = LETTER_EN[c.base] ?? '';
+    // Dotless-ya with vowel or shadda (e.g. ٱلْحَىُّ, ٱلْعَلِىُّ) acts as consonant 'y'
+    const cons =
+      c.base === 'ى' && (hasShadda || hasFatha || hasKasra || hasDamma || hasFathatan || hasKasratan || hasDammatan)
+        ? 'y'
+        : LETTER_EN[c.base] ?? '';
     out += hasShadda && cons && cons !== '’' && cons !== '‘' ? cons + cons : cons;
 
     if (hasFathatan) out += 'an';
@@ -477,7 +572,7 @@ function transliterateWordEn(rawWord: string): string {
         (next && (next.base === 'ا' || next.base === 'ى') && next.marks === '');
       out += isLong ? 'ā' : 'a';
     } else if (hasKasra) {
-      const isLong = next && next.base === 'ي' && (next.marks === '' || isSukoon(next.marks));
+      const isLong = next && isYaLetter(next.base) && (next.marks === '' || isSukoon(next.marks));
       out += isLong ? 'ī' : 'i';
     } else if (hasDamma) {
       const isLong = next && next.base === 'و' && (next.marks === '' || isSukoon(next.marks));
@@ -489,6 +584,8 @@ function transliterateWordEn(rawWord: string): string {
 }
 
 function transliterateWordBn(rawWord: string): string {
+  const allah = getAllahWord(rawWord, 'bn');
+  if (allah) return allah;
   const bare = stripDiacriticsForLookup(rawWord);
   if (EXACT_WORD_BN[bare]) return EXACT_WORD_BN[bare];
 
@@ -499,15 +596,13 @@ function transliterateWordBn(rawWord: string): string {
 
   let out = '';
   let idx = 0;
+  let skipShaddaAtIdx = -1;
 
-  if (
-    clusters.length >= 3 &&
-    (clusters[0].base === 'ا' || clusters[0].base === 'ٱ') &&
-    clusters[1].base === 'ل'
-  ) {
+  if (isDefiniteArticleStart(clusters)) {
     const nextLetter = clusters[2].base;
     if (SUN_LETTERS.has(nextLetter)) {
       out += `আ${LETTER_BN_CONS[nextLetter] ?? ''}-`;
+      skipShaddaAtIdx = 2;
     } else {
       out += 'আল-';
     }
@@ -518,7 +613,7 @@ function transliterateWordBn(rawWord: string): string {
     const c = clusters[idx];
     const next = clusters[idx + 1];
     const prev = clusters[idx - 1];
-    const hasShadda = c.marks.includes(SHADDA);
+    const hasShadda = c.marks.includes(SHADDA) && idx !== skipShaddaAtIdx;
     const hasFatha = c.marks.includes(FATHA) || c.marks.includes(DAGGER_ALIF);
     const hasKasra = c.marks.includes(KASRA);
     const hasDamma = c.marks.includes(DAMMA);
@@ -547,7 +642,7 @@ function transliterateWordBn(rawWord: string): string {
     }
     if (
       idx > 0 &&
-      c.base === 'ي' &&
+      isYaLetter(c.base) &&
       (c.marks === '' || isSukoon(c.marks)) &&
       prev &&
       prev.marks.includes(KASRA)
@@ -555,20 +650,43 @@ function transliterateWordBn(rawWord: string): string {
       continue;
     }
 
-    if (
-      c.base === 'ا' ||
-      c.base === 'ٱ' ||
-      c.base === 'أ' ||
-      c.base === 'إ' ||
-      c.base === 'آ'
-    ) {
-      if (hasKasra) out += 'ই';
+    if (isShortVowelOnAlif(c)) {
+      if (hasKasra || c.base === 'إ') out += 'ই';
       else if (hasDamma) out += 'উ';
       else out += 'আ';
       continue;
     }
 
-    const cons = LETTER_BN_CONS[c.base] ?? '';
+    // Special Bangla handling for و (waw) to avoid illegal vowel signs like "ওা"
+    if (c.base === 'و') {
+      if (hasFathatan) out += 'ওয়ান';
+      else if (hasKasratan) out += 'ওয়িন';
+      else if (hasDammatan) out += 'উন';
+      else if (hasFatha) out += hasShadda ? 'ওয়্যা' : 'ওয়া';
+      else if (hasKasra) out += 'ওয়ি';
+      else if (hasDamma) out += 'উ';
+      else out += hasShadda ? 'ওয়্‌ও' : 'ও';
+      continue;
+    }
+
+    // Special Bangla handling for glottal/ayn ('‘' / '’') to avoid broken dotted circle like "‘া"
+    if (c.base === 'ع' || c.base === 'ء' || c.base === 'ؤ' || c.base === 'ئ') {
+      const mark = c.base === 'ع' ? '‘' : '’';
+      if (hasFathatan) out += `${mark}আন`;
+      else if (hasKasratan) out += `${mark}ইন`;
+      else if (hasDammatan) out += `${mark}উন`;
+      else if (hasFatha) out += `${mark}আ`;
+      else if (hasKasra) out += `${mark}ই`;
+      else if (hasDamma) out += `${mark}উ`;
+      else out += mark;
+      continue;
+    }
+
+    // Dotless-ya with vowel or shadda (e.g. ٱلْحَىُّ) acts as consonant 'ইয়'
+    const cons =
+      c.base === 'ى' && (hasShadda || hasFatha || hasKasra || hasDamma || hasFathatan || hasKasratan || hasDammatan)
+        ? 'ইয়'
+        : LETTER_BN_CONS[c.base] ?? '';
     const isRealCons = cons && cons !== '’' && cons !== '‘';
     out += hasShadda && isRealCons ? `${cons}্${cons}` : cons;
 
@@ -581,7 +699,7 @@ function transliterateWordBn(rawWord: string): string {
         (next && (next.base === 'ا' || next.base === 'ى') && next.marks === '');
       out += isLong ? BN_VOWEL_SIGN.aa : BN_VOWEL_SIGN.a;
     } else if (hasKasra) {
-      const isLong = next && next.base === 'ي' && (next.marks === '' || isSukoon(next.marks));
+      const isLong = next && isYaLetter(next.base) && (next.marks === '' || isSukoon(next.marks));
       out += isLong ? BN_VOWEL_SIGN.ii : BN_VOWEL_SIGN.i;
     } else if (hasDamma) {
       const isLong = next && next.base === 'و' && (next.marks === '' || isSukoon(next.marks));
@@ -590,6 +708,25 @@ function transliterateWordBn(rawWord: string): string {
   }
 
   return out;
+}
+
+/**
+ * Strips leading Bismillah from Ayah 1 of Surahs 2..114 (excluding Surah 9)
+ * because Uthmani JSON rows include it inside Ayah 1 while the UI renders a Bismillah banner.
+ */
+export function stripLeadingBismillah(
+  arabic: string,
+  surahNumber: number,
+  numberInSurah: number
+): string {
+  if (!arabic || surahNumber === 1 || surahNumber === 9 || numberInSurah !== 1) {
+    return arabic;
+  }
+  const stripped = arabic.replace(
+    /^\s*بِسْمِ\s+[\u0627\u0671]لل[\u064E-\u0670\u06D6-\u06ED]*هِ\s+[\u0627\u0671]لر[\u064E-\u0670\u06D6-\u06ED]*حْم[\u064E-\u0670\u06D6-\u06ED]*نِ\s+[\u0627\u0671]لر[\u064E-\u0670\u06D6-\u06ED]*حِيمِ\s*/,
+    ''
+  );
+  return stripped.length > 0 ? stripped : arabic;
 }
 
 /**

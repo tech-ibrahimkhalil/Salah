@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSalahLog } from '@/src/context/SalahLogContext';
 import { useSettings } from '@/src/context/SettingsContext';
@@ -35,6 +36,7 @@ interface PrayerActionModalProps {
   calculatedTime: Date;
   onClose: () => void;
   timeOnly?: boolean;
+  asOverlay?: boolean;
 }
 
 export function PrayerActionModal({
@@ -44,8 +46,10 @@ export function PrayerActionModal({
   calculatedTime,
   onClose,
   timeOnly = false,
+  asOverlay = false,
 }: PrayerActionModalProps) {
   const { colors } = useAppTheme();
+  const insets = useSafeAreaInsets();
   const { settings, setPrayerAdjustment, setPrayerAlert } = useSettings();
   const { getEntry, setPrayerLog } = useSalahLog();
 
@@ -119,7 +123,7 @@ export function PrayerActionModal({
   };
 
   const handleSetMode = (mode: PrayerAdjustmentMode) => {
-    if (mode === 'fixed' && draftAdj.mode === 'auto') {
+    if (mode === 'fixed' && draftAdj.mode !== 'fixed') {
       // Pre-fill fixed picker with the calculated time so tweaking is effortless
       applyAdj({
         mode: 'fixed',
@@ -132,17 +136,23 @@ export function PrayerActionModal({
     }
   };
 
+  if (asOverlay && !visible) return null;
+
   const extraPresets = EXTRA_RAKAT_PRESETS[prayer];
 
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-          ]}
-          onPress={(e) => e.stopPropagation()}>
+  const backdropContent = (
+    <Pressable
+      style={[
+        styles.backdrop,
+        asOverlay && [StyleSheet.absoluteFill, { zIndex: 100 }],
+      ]}
+      onPress={onClose}>
+      <Pressable
+        style={[
+          styles.sheet,
+          { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+        ]}
+        onPress={(e) => e.stopPropagation()}>
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
             <View>
@@ -166,7 +176,10 @@ export function PrayerActionModal({
 
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.body}>
+            contentContainerStyle={[
+              styles.body,
+              { paddingBottom: Math.max(24, insets.bottom + 12) },
+            ]}>
             {/* Section 1: Today's Salah Log (hidden in timeOnly mode from Settings) */}
             {!timeOnly ? (
               <View style={styles.section}>
@@ -473,6 +486,13 @@ export function PrayerActionModal({
           </ScrollView>
         </Pressable>
       </Pressable>
+  );
+
+  if (asOverlay) return backdropContent;
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      {backdropContent}
     </Modal>
   );
 }

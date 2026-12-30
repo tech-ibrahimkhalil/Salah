@@ -207,21 +207,29 @@ export function computePeriodStats(
     }
   }
 
-  const totalSlots = dates.length * 5;
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const elapsedDates =
+    period === 'weekly'
+      ? dates
+      : dates.filter((d) => d.getTime() <= todayStart.getTime());
+  const effectiveDates = elapsedDates.length > 0 ? elapsedDates : dates;
+
+  const totalSlots = effectiveDates.length * 5;
   const completedCount = prayedCount + qazaCount;
-  const completionRate = totalSlots > 0 ? Math.round((completedCount / totalSlots) * 100) : 0;
+  const completionRate = totalSlots > 0 ? Math.min(100, Math.round((completedCount / totalSlots) * 100)) : 0;
 
   const perPrayer: PerPrayerStat[] = FARD_PRAYERS.map((p) => {
     const row = perPrayerMap[p];
     const logged = row.prayed + row.qaza + row.missed;
-    const denom = Math.max(1, dates.length);
+    const denom = Math.max(1, effectiveDates.length);
     return {
       prayer: p,
       prayed: row.prayed,
       qaza: row.qaza,
       missed: row.missed,
       totalLogged: logged,
-      percent: Math.round(((row.prayed + row.qaza) / denom) * 100),
+      percent: Math.min(100, Math.round(((row.prayed + row.qaza) / denom) * 100)),
     };
   });
 

@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -47,46 +48,55 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const [modalVisible, setModalVisible] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const checkingRef = useRef(false);
 
   const checkNow = useCallback(async (silent = false) => {
-    if (!silent) {
-      setCheckStatus('checking');
-      setStatusMessage(null);
-    }
-
-    const outcome = await checkForGitHubUpdate({ force: !silent });
-
-    if (outcome.status === 'throttled') {
-      return;
-    }
-
-    if (outcome.status === 'available') {
-      setUpdateInfo(outcome.release);
-      setCheckStatus('available');
-      setStatusMessage(`New version ${outcome.release.tagName} is available to download!`);
-      await notifyUpdateAvailable(outcome.release);
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    try {
       if (!silent) {
-        setModalVisible(true);
+        setCheckStatus('checking');
+        setStatusMessage(null);
       }
-      return;
-    }
 
-    if (outcome.status === 'up_to_date') {
-      setUpdateInfo(null);
-      setCheckStatus('up_to_date');
-      setStatusMessage(`You're up to date! Salah v${APP_VERSION} is already the latest version.`);
-      return;
-    }
+      const outcome = await checkForGitHubUpdate({ force: !silent });
 
-    if (outcome.status === 'no_releases') {
-      setUpdateInfo(null);
-      setCheckStatus('no_releases');
-      setStatusMessage(`No new update available. You're on Salah v${APP_VERSION}.`);
-      return;
-    }
+      if (outcome.status === 'throttled') {
+        return;
+      }
 
-    setCheckStatus('error');
-    setStatusMessage(outcome.message);
+      if (outcome.status === 'available') {
+        setUpdateInfo(outcome.release);
+        setCheckStatus('available');
+        setStatusMessage(`New version ${outcome.release.tagName} is available to download!`);
+        await notifyUpdateAvailable(outcome.release);
+        if (!silent) {
+          setModalVisible(true);
+        }
+        return;
+      }
+
+      if (outcome.status === 'up_to_date') {
+        setUpdateInfo(null);
+        setCheckStatus('up_to_date');
+        setStatusMessage(`You're up to date! Salah v${APP_VERSION} is already the latest version.`);
+        return;
+      }
+
+      if (outcome.status === 'no_releases') {
+        setUpdateInfo(null);
+        setCheckStatus('no_releases');
+        setStatusMessage(`No new update available. You're on Salah v${APP_VERSION}.`);
+        return;
+      }
+
+      if (!silent) {
+        setCheckStatus('error');
+        setStatusMessage(outcome.message);
+      }
+    } finally {
+      checkingRef.current = false;
+    }
   }, []);
 
   // Quiet background check on launch (throttled to every 6 hours)
@@ -111,6 +121,9 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
   const skipVersion = useCallback(async (tagName: string) => {
     await skipReleaseTag(tagName);
+    setUpdateInfo(null);
+    setCheckStatus('idle');
+    setStatusMessage(null);
     setModalVisible(false);
   }, []);
 

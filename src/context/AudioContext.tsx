@@ -89,7 +89,10 @@ interface AudioContextValue {
 const AudioContext = createContext<AudioContextValue | null>(null);
 
 interface PlayerAdapter {
-  play: (source: string | number) => void;
+  play: (
+    source: string | number,
+    metadata?: { title: string; artist: string }
+  ) => void;
   pause: () => void;
   resume: () => void;
   stop: () => void;
@@ -210,6 +213,7 @@ function createWebAdapter(): PlayerAdapter {
 function createNativeAdapter(): PlayerAdapter {
   let player: AudioPlayer | null = null;
   let currentRate = 1;
+  let didFinishFlag = false;
   let subscription: { remove: () => void } | null = null;
   let statusCb: ((s: {
     playing: boolean;
@@ -221,32 +225,49 @@ function createNativeAdapter(): PlayerAdapter {
   }) => void) | null = null;
 
   const cleanup = () => {
+    didFinishFlag = false;
     try {
       subscription?.remove();
     } catch {}
     subscription = null;
-    try {
-      player?.pause();
-      player?.remove();
-    } catch {}
-    player = null;
+    if (player) {
+      try {
+        player.setActiveForLockScreen(false);
+      } catch {}
+      try {
+        player.pause();
+      } catch {}
+      try {
+        player.remove();
+      } catch {}
+      try {
+        (player as unknown as { release?: () => void }).release?.();
+      } catch {}
+      player = null;
+    }
   };
 
   return {
-    play(source) {
-      cleanup();
+    play(source, metadata) {
+      didFinishFlag = false;
       try {
-        player = createAudioPlayer(source, { updateInterval: 400 });
-        subscription = player.addListener('playbackStatusUpdate', (s) => {
-          statusCb?.({
-            playing: s.playing,
-            loading: s.isBuffering && !s.playing,
-            currentTime: s.currentTime ?? 0,
-            duration: s.duration ?? 0,
-            didFinish: s.didJustFinish ?? false,
-            error: s.error ?? null,
+        if (!player) {
+          player = createAudioPlayer(source, { updateInterval: 400 });
+          subscription = player.addListener('playbackStatusUpdate', (s) => {
+            if (s.didJustFinish) didFinishFlag = true;
+            else if (s.playing) didFinishFlag = false;
+            statusCb?.({
+              playing: s.playing,
+              loading: s.isBuffering && !s.playing,
+              currentTime: s.currentTime ?? 0,
+              duration: s.duration ?? 0,
+              didFinish: s.didJustFinish ?? false,
+              error: s.error ?? null,
+            });
           });
-        });
+        } else {
+          player.replace(source);
+        }
         statusCb?.({
           playing: false,
           loading: true,
@@ -261,8 +282,17 @@ function createNativeAdapter(): PlayerAdapter {
             player.setPlaybackRate(currentRate);
           } catch {}
         }
+        if (metadata) {
+          try {
+            player.setActiveForLockScreen(true, metadata, {
+              showSeekBackward: false,
+              showSeekForward: false,
+            });
+          } catch {}
+        }
         player.play();
       } catch (err) {
+        cleanup();
         statusCb?.({
           playing: false,
           loading: false,
@@ -279,8 +309,13 @@ function createNativeAdapter(): PlayerAdapter {
       } catch {}
     },
     resume() {
+      if (!player) return;
       try {
-        player?.play();
+        if (didFinishFlag || (player.duration > 0 && player.currentTime >= player.duration - 0.25)) {
+          didFinishFlag = false;
+          player.seekTo(0).catch(() => {});
+        }
+        player.play();
       } catch {}
     },
     stop() {
@@ -341,6 +376,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const sleepTimerModeRef = useRef<SleepTimerMode>('off');
   sleepTimerModeRef.current = sleepTimerMode;
   const sleepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sleepEndAtMsRef = useRef<number | null>(null);
   const stopQuranRef = useRef<(() => void) | null>(null);
   const playbackRateRef = useRef<PlaybackSpeed>(1);
   playbackRateRef.current = playbackRate;
@@ -362,6 +398,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       clearInterval(sleepIntervalRef.current);
       sleepIntervalRef.current = null;
     }
+    sleepEndAtMsRef.current = null;
     sleepTimerModeRef.current = 'off';
     setSleepTimerMode('off');
     setSleepTimerRemainingSec(null);
@@ -373,6 +410,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         clearInterval(sleepIntervalRef.current);
         sleepIntervalRef.current = null;
       }
+      sleepEndAtMsRef.current = null;
       sleepTimerModeRef.current = mode;
       setSleepTimerMode(mode);
 
@@ -383,21 +421,25 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
       const minutes = mode === '15m' ? 15 : mode === '30m' ? 30 : 60;
       const totalSecs = minutes * 60;
+      sleepEndAtMsRef.current = Date.now() + totalSecs * 1000;
       setSleepTimerRemainingSec(totalSecs);
       sleepIntervalRef.current = setInterval(() => {
-        setSleepTimerRemainingSec((prev) => {
-          if (prev === null || prev <= 1) {
-            if (sleepIntervalRef.current !== null) {
-              clearInterval(sleepIntervalRef.current);
-              sleepIntervalRef.current = null;
-            }
-            sleepTimerModeRef.current = 'off';
-            setSleepTimerMode('off');
-            stopQuranRef.current?.();
-            return null;
+        const endAt = sleepEndAtMsRef.current;
+        if (endAt === null) return;
+        const remaining = Math.ceil((endAt - Date.now()) / 1000);
+        if (remaining <= 0) {
+          if (sleepIntervalRef.current !== null) {
+            clearInterval(sleepIntervalRef.current);
+            sleepIntervalRef.current = null;
           }
-          return prev - 1;
-        });
+          sleepEndAtMsRef.current = null;
+          sleepTimerModeRef.current = 'off';
+          setSleepTimerMode('off');
+          setSleepTimerRemainingSec(null);
+          stopQuranRef.current?.();
+          return;
+        }
+        setSleepTimerRemainingSec(remaining);
       }, 1000);
     },
     []
@@ -422,13 +464,12 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cycleRepeatCount = useCallback(() => {
-    setRepeatCountState((prev) => {
-      const next: AyahRepeatCount = prev === 1 ? 3 : prev === 3 ? 5 : prev === 5 ? 0 : 1;
-      repeatCountRef.current = next;
-      repeatIterationRef.current = 1;
-      setRepeatIteration(1);
-      return next;
-    });
+    const prev = repeatCountRef.current;
+    const next: AyahRepeatCount = prev === 1 ? 3 : prev === 3 ? 5 : prev === 5 ? 0 : 1;
+    repeatCountRef.current = next;
+    repeatIterationRef.current = 1;
+    setRepeatCountState(next);
+    setRepeatIteration(1);
   }, []);
 
   // Configure native audio mode once
@@ -509,9 +550,12 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
     aAdapter.setOnStatus((s) => {
       setAdhanPlaying(s.playing);
-      if (s.didFinish) {
+      if (s.didFinish || s.error) {
         setAdhanPlaying(false);
         setPreviewMuezzinId(null);
+        if (s.didFinish) {
+          setActiveAdhan(null);
+        }
       }
     });
 
@@ -565,11 +609,15 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         reciterId,
         autoAdvance: false,
       };
+      quranTrackRef.current = track;
       setQuranTrack(track);
       setCurrentTime(0);
       setDuration(0);
       const localSource = getLocalSurahAudioSource(reciterId, surahNumber);
-      quranAdapterRef.current?.play(localSource ?? getSurahAudioUrl(reciterId, surahNumber));
+      quranAdapterRef.current?.play(
+        localSource ?? getSurahAudioUrl(reciterId, surahNumber),
+        { title: meta.englishName, artist: 'Salah • Holy Quran' }
+      );
     },
     [stopAdhan]
   );
@@ -604,10 +652,14 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         reciterId,
         autoAdvance,
       };
+      quranTrackRef.current = track;
       setQuranTrack(track);
       setCurrentTime(0);
       setDuration(0);
-      quranAdapterRef.current?.play(getVerseAudioUrl(reciterId, globalAyahNumber));
+      quranAdapterRef.current?.play(
+        getVerseAudioUrl(reciterId, globalAyahNumber),
+        { title: `${meta.englishName} • Ayah ${ayahNumber}`, artist: 'Salah • Holy Quran' }
+      );
     },
     [stopAdhan]
   );
@@ -666,8 +718,9 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
   const playAdhan = useCallback(
     async (options: ActiveAdhanState) => {
-      // Pause Quran if running
+      // Pause Quran and stop any running native/TTS audio to avoid overlapping streams
       quranAdapterRef.current?.pause();
+      stopNativeAdhan().catch(() => {});
       stopSpeaking().catch(() => {});
       setActiveAdhan(options);
       setPreviewMuezzinId(options.isPreview ? options.muezzinId : null);
@@ -684,11 +737,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
   const togglePreviewMuezzin = useCallback(
     async (muezzinId: MuezzinId) => {
-      if (previewMuezzinId === muezzinId && adhanPlaying) {
+      if (previewMuezzinId === muezzinId) {
         stopAdhan();
         return;
       }
       quranAdapterRef.current?.pause();
+      stopNativeAdhan().catch(() => {});
+      stopSpeaking().catch(() => {});
       setActiveAdhan(null); // inline preview without modal overlay
       setPreviewMuezzinId(muezzinId);
       const muezzin = getMuezzin(muezzinId);
@@ -698,7 +753,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
           : muezzin.streamUrl;
       adhanAdapterRef.current?.play(source);
     },
-    [previewMuezzinId, adhanPlaying, stopAdhan]
+    [previewMuezzinId, stopAdhan]
   );
 
   const value = useMemo<AudioContextValue>(

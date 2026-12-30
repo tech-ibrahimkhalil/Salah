@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PanResponder,
   Platform,
@@ -17,12 +17,14 @@ interface ArabicTracingPadProps {
   letter: string;
   letterName: string;
   onListen: () => void;
+  onDrawingChange?: (drawing: boolean) => void;
 }
 
 export function ArabicTracingPad({
   letter,
   letterName,
   onListen,
+  onDrawingChange,
 }: ArabicTracingPadProps) {
   const { colors, isDark } = useAppTheme();
   const [paths, setPaths] = useState<string[]>([]);
@@ -30,6 +32,8 @@ export function ArabicTracingPad({
   const drawingRef = useRef(false);
   const currentRef = useRef('');
   const boxRef = useRef<React.ComponentRef<typeof View> | null>(null);
+  const onDrawingChangeRef = useRef(onDrawingChange);
+  onDrawingChangeRef.current = onDrawingChange;
 
   const clearPad = () => {
     setPaths([]);
@@ -37,14 +41,22 @@ export function ArabicTracingPad({
     currentRef.current = '';
   };
 
+  useEffect(() => {
+    clearPad();
+    drawingRef.current = false;
+    onDrawingChangeRef.current?.(false);
+  }, [letter]);
+
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (e) => {
           const { locationX, locationY } = e.nativeEvent;
           drawingRef.current = true;
+          onDrawingChangeRef.current?.(true);
           const d = `M ${locationX.toFixed(1)} ${locationY.toFixed(1)}`;
           currentRef.current = d;
           setCurrentPath(d);
@@ -64,11 +76,13 @@ export function ArabicTracingPad({
           drawingRef.current = false;
           currentRef.current = '';
           setCurrentPath('');
+          onDrawingChangeRef.current?.(false);
         },
         onPanResponderTerminate: () => {
           drawingRef.current = false;
           currentRef.current = '';
           setCurrentPath('');
+          onDrawingChangeRef.current?.(false);
         },
       }),
     []

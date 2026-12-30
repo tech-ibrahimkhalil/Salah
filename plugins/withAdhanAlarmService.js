@@ -299,11 +299,13 @@ object PrayerTimeCalculator {
 
     val nightDuration = ((sunrise + 24.0) - sunset).coerceAtLeast(1.0)
 
+    val safeFajr = sunrise - 0.5 * nightDuration
     var fajr = computeAngleTimeUtc(jd0, sunrise - 1.5, lat, lon, -p.fajrAngle, false)
     if (fajr != null) {
       fajr = computeAngleTimeUtc(jd0, fajr, lat, lon, -p.fajrAngle, false) ?: fajr
-    } else {
-      fajr = sunrise - (p.fajrAngle / 60.0).coerceAtMost(0.5) * nightDuration
+    }
+    if (fajr == null || safeFajr > fajr) {
+      fajr = safeFajr
     }
 
     val maghribAlt = p.maghribAngle?.let { -it } ?: sunsetAlt
@@ -316,15 +318,17 @@ object PrayerTimeCalculator {
     val asrAlt2 = atan(1.0 / (shadowFactor + tanDeg(abs(lat - asrSc2.declDeg)))) * 180.0 / PI
     val asr = computeAngleTimeUtc(jd0, asrApprox, lat, lon, asrAlt2, true) ?: asrApprox
 
+    val safeIsha = sunset + 0.5 * nightDuration
     val isha = if (p.ishaIntervalMin > 0) {
       maghrib + p.ishaIntervalMin / 60.0
     } else {
       val i1 = computeAngleTimeUtc(jd0, sunset + 1.5, lat, lon, -p.ishaAngle, true)
-      if (i1 != null) {
+      val refined = if (i1 != null) {
         computeAngleTimeUtc(jd0, i1, lat, lon, -p.ishaAngle, true) ?: i1
       } else {
-        sunset + (p.ishaAngle / 60.0).coerceAtMost(0.5) * nightDuration
+        null
       }
+      if (refined == null || safeIsha < refined) safeIsha else refined
     }
 
     val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
@@ -408,10 +412,13 @@ data class ScheduledAdhanAlarm(
 object AdhanAlarmStore {
   private const val PREFS_NAME = "salah_adhan_alarms_v1"
   private const val KEY_ALARMS = "alarms_json"
-  private const val KEY_OVERRIDE_SILENT = "override_silent"
+  const val KEY_OVERRIDE_SILENT = "override_silent"
   private const val KEY_CONFIG_JSON = "schedule_config_json"
+  private const val KEY_LAST_TRIGGER_LOG = "last_trigger_log"
   const val KEY_PREV_RINGER_MODE = "prev_ringer_mode"
   const val KEY_AUTO_SILENT_ACTIVE = "auto_silent_active"
+  const val KEY_AUTO_SILENT_END_MS = "auto_silent_end_ms"
+  const val KEY_SAVED_ALARM_VOL = "saved_alarm_vol"
 
   private const val ROLLING_ID_START = 2000
   private const val ROLLING_ID_END = 2020
@@ -419,6 +426,9 @@ object AdhanAlarmStore {
   private const val SILENT_START_ID_END = 2115
   private const val SILENT_END_ID_BASE = 2200
   private const val SILENT_END_ID_END = 2215
+  private const val SILENT_ACTIVE_END_ID = 2299
+  private const val WIDGET_REFRESH_ID_BASE = 2300
+  private const val WIDGET_REFRESH_ID_END = 2315
   const val CHAIN_REQUEST_CODE = 2099
   const val TEST_REQUEST_CODE = 99101
 
@@ -426,6 +436,8 @@ object AdhanAlarmStore {
   const val ACTION_RESCHEDULE_CHAIN = "${adhanPkg}.ACTION_RESCHEDULE_CHAIN"
   const val ACTION_AUTO_SILENT_START = "${adhanPkg}.ACTION_AUTO_SILENT_START"
   const val ACTION_AUTO_SILENT_END = "${adhanPkg}.ACTION_AUTO_SILENT_END"
+  const val ACTION_STOP_ADHAN_BROADCAST = "${adhanPkg}.ACTION_STOP_ADHAN_BROADCAST"
+  const val ACTION_REFRESH_WIDGET = "${adhanPkg}.ACTION_REFRESH_WIDGET"
 
   const val EXTRA_ALARM_ID = "alarmId"
   const val EXTRA_PRAYER_KEY = "prayerKey"
@@ -437,6 +449,7 @@ object AdhanAlarmStore {
   const val EXTRA_OVERRIDE_SILENT = "overrideSilent"
   const val EXTRA_FAJR_FADE_IN = "fajrFadeIn"
   const val EXTRA_IS_TEST = "isTest"
+  const val EXTRA_SILENT_DURATION_MIN = "silentDurationMin"
 
   fun getSavedConfig(context: Context): AdhanScheduleConfig? {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -445,6 +458,23 @@ object AdhanAlarmStore {
       AdhanScheduleConfig.fromJson(raw)
     } catch (_: Exception) {
       null
+    }
+  }
+
+  fun recordTriggerLog(context: Context, message: String) {
+    try {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      prefs.edit().putString(KEY_LAST_TRIGGER_LOG, "\${System.currentTimeMillis()}|$message").apply()
+    } catch (_: Exception) {
+    }
+  }
+
+  fun getLastTriggerLog(context: Context): String {
+    return try {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      prefs.getString(KEY_LAST_TRIGGER_LOG, "") ?: ""
+    } catch (_: Exception) {
+      ""
     }
   }
 
@@ -563,12 +593,16 @@ object AdhanAlarmStore {
     context: Context,
     requestCode: Int,
     actionName: String,
-    triggerAtMs: Long
+    triggerAtMs: Long,
+    silentDurationMin: Int? = null
   ) {
     val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
     if (triggerAtMs <= System.currentTimeMillis() + 1000L) return
     val intent = Intent(context, AdhanAlarmReceiver::class.java).apply {
       action = actionName
+      if (silentDurationMin != null) {
+        putExtra(EXTRA_SILENT_DURATION_MIN, silentDurationMin)
+      }
     }
     val pi = PendingIntent.getBroadcast(
       context,
@@ -645,7 +679,7 @@ object AdhanAlarmStore {
       return 0
     }
 
-    // Cancel old rolling slots, auto-silent slots, and any legacy static alarms
+    // Cancel old rolling slots, auto-silent slots, widget refresh slots, and any legacy static alarms
     for (id in ROLLING_ID_START..ROLLING_ID_END) {
       cancelRequestCode(context, id)
     }
@@ -655,13 +689,31 @@ object AdhanAlarmStore {
     for (id in SILENT_END_ID_BASE..SILENT_END_ID_END) {
       cancelRequestCode(context, id, ACTION_AUTO_SILENT_END)
     }
+    for (id in WIDGET_REFRESH_ID_BASE..WIDGET_REFRESH_ID_END) {
+      cancelRequestCode(context, id, ACTION_REFRESH_WIDGET)
+    }
     clearLegacyAlarms(context)
 
     val nowMs = System.currentTimeMillis()
+    // Preserve any in-progress cross-midnight auto-silent restore alarm unless disabled or expired
+    val isSilentActive = prefs.getBoolean(KEY_AUTO_SILENT_ACTIVE, false)
+    if (isSilentActive) {
+      val savedEndMs = prefs.getLong(KEY_AUTO_SILENT_END_MS, 0L)
+      if (!config.autoSilentEnabled || savedEndMs <= nowMs + 1000L) {
+        cancelRequestCode(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END)
+        applyAutoSilentEnd(context)
+      } else {
+        scheduleSimpleReceiverAlarm(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END, savedEndMs)
+      }
+    } else if (!config.autoSilentEnabled) {
+      cancelRequestCode(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END)
+    }
+
     var count = 0
     var slotId = ROLLING_ID_START
     var silentStartId = SILENT_START_ID_BASE
     var silentEndId = SILENT_END_ID_BASE
+    var widgetRefreshId = WIDGET_REFRESH_ID_BASE
 
     for (dayOffset in 0..2) {
       val cal = Calendar.getInstance()
@@ -698,6 +750,13 @@ object AdhanAlarmStore {
           if (registerAlarm(context, alarm, false, config.fajrFadeIn)) {
             count++
           }
+        } else if (dayOffset <= 1 && triggerAt > nowMs + 1000L && widgetRefreshId <= WIDGET_REFRESH_ID_END) {
+          scheduleSimpleReceiverAlarm(
+            context,
+            widgetRefreshId++,
+            ACTION_REFRESH_WIDGET,
+            triggerAt + 2000L
+          )
         }
 
         // Schedule Masjid Auto-Silent window when enabled in Settings
@@ -705,7 +764,13 @@ object AdhanAlarmStore {
           val silentStartMs = triggerAt + config.autoSilentDelayMin * 60_000L
           val silentEndMs = silentStartMs + config.autoSilentDurationMin * 60_000L
           if (silentStartMs > nowMs + 1000L && silentStartId <= SILENT_START_ID_END) {
-            scheduleSimpleReceiverAlarm(context, silentStartId++, ACTION_AUTO_SILENT_START, silentStartMs)
+            scheduleSimpleReceiverAlarm(
+              context,
+              silentStartId++,
+              ACTION_AUTO_SILENT_START,
+              silentStartMs,
+              config.autoSilentDurationMin
+            )
           }
           if (silentEndMs > nowMs + 1000L && silentEndId <= SILENT_END_ID_END) {
             scheduleSimpleReceiverAlarm(context, silentEndId++, ACTION_AUTO_SILENT_END, silentEndMs)
@@ -776,7 +841,7 @@ object AdhanAlarmStore {
   fun scheduleOneShotTest(context: Context, alarm: ScheduledAdhanAlarm): Boolean {
     cancelRequestCode(context, TEST_REQUEST_CODE)
     val testAlarm = alarm.copy(id = TEST_REQUEST_CODE)
-    return registerAlarm(context, testAlarm, true)
+    return registerAlarm(context, testAlarm, true, false)
   }
 
   fun reschedulePersisted(context: Context): Int {
@@ -804,24 +869,55 @@ object AdhanAlarmStore {
     for (id in SILENT_END_ID_BASE..SILENT_END_ID_END) {
       cancelRequestCode(context, id, ACTION_AUTO_SILENT_END)
     }
+    for (id in WIDGET_REFRESH_ID_BASE..WIDGET_REFRESH_ID_END) {
+      cancelRequestCode(context, id, ACTION_REFRESH_WIDGET)
+    }
+    cancelRequestCode(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END)
     clearLegacyAlarms(context)
     cancelRequestCode(context, CHAIN_REQUEST_CODE, ACTION_RESCHEDULE_CHAIN)
     cancelRequestCode(context, TEST_REQUEST_CODE)
+    applyAutoSilentEnd(context)
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit().remove(KEY_CONFIG_JSON).remove(KEY_ALARMS).apply()
   }
 
-  fun applyAutoSilentStart(context: Context) {
+  fun restoreOrphanedAlarmVolume(context: Context) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val saved = prefs.getInt(KEY_SAVED_ALARM_VOL, -1)
+    if (saved < 0) return
+    try {
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+      am?.setStreamVolume(android.media.AudioManager.STREAM_ALARM, saved, 0)
+    } catch (_: Exception) {
+    } finally {
+      prefs.edit().remove(KEY_SAVED_ALARM_VOL).apply()
+    }
+  }
+
+  fun saveAlarmVolumeBackup(context: Context, volume: Int) {
+    try {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      if (prefs.getInt(KEY_SAVED_ALARM_VOL, -1) < 0) {
+        prefs.edit().putInt(KEY_SAVED_ALARM_VOL, volume).apply()
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  fun applyAutoSilentStart(context: Context, durationMin: Int = 20) {
     val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val current = am.ringerMode
     if (current == android.media.AudioManager.RINGER_MODE_NORMAL) {
       try {
+        am.ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+        val endMs = System.currentTimeMillis() + durationMin.coerceIn(5, 120) * 60_000L
         prefs.edit()
           .putInt(KEY_PREV_RINGER_MODE, current)
           .putBoolean(KEY_AUTO_SILENT_ACTIVE, true)
+          .putLong(KEY_AUTO_SILENT_END_MS, endMs)
           .apply()
-        am.ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+        scheduleSimpleReceiverAlarm(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END, endMs)
       } catch (_: SecurityException) {
       } catch (_: Exception) {
       }
@@ -838,7 +934,11 @@ object AdhanAlarmStore {
     } catch (_: SecurityException) {
     } catch (_: Exception) {
     } finally {
-      prefs.edit().putBoolean(KEY_AUTO_SILENT_ACTIVE, false).apply()
+      cancelRequestCode(context, SILENT_ACTIVE_END_ID, ACTION_AUTO_SILENT_END)
+      prefs.edit()
+        .putBoolean(KEY_AUTO_SILENT_ACTIVE, false)
+        .remove(KEY_AUTO_SILENT_END_MS)
+        .apply()
     }
   }
 }
@@ -854,13 +954,39 @@ import androidx.core.content.ContextCompat
 
 class AdhanAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    // Handle notification Stop Adhan button reliably even when service is not in foreground
+    if (intent.action == AdhanAlarmStore.ACTION_STOP_ADHAN_BROADCAST) {
+      try {
+        context.stopService(Intent(context, AdhanPlaybackService::class.java))
+      } catch (_: Exception) {
+      }
+      try {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        nm?.cancel(AdhanPlaybackService.NOTIFICATION_ID)
+      } catch (_: Exception) {
+      }
+      try {
+        context.sendBroadcast(Intent(AdhanPlaybackService.ACTION_ADHAN_STOPPED).setPackage(context.packageName))
+      } catch (_: Exception) {
+      }
+      AdhanAlarmStore.restoreOrphanedAlarmVolume(context)
+      return
+    }
+    if (intent.action == AdhanAlarmStore.ACTION_REFRESH_WIDGET) {
+      try {
+        SalahPrayerWidgetProvider.updateAllWidgets(context)
+      } catch (_: Exception) {
+      }
+      return
+    }
     // Silent daily chain refresher — computes fresh prayer times forever with no sound
     if (intent.action == AdhanAlarmStore.ACTION_RESCHEDULE_CHAIN) {
       AdhanAlarmStore.scheduleUpcomingFromConfig(context)
       return
     }
     if (intent.action == AdhanAlarmStore.ACTION_AUTO_SILENT_START) {
-      AdhanAlarmStore.applyAutoSilentStart(context)
+      val durationMin = intent.getIntExtra(AdhanAlarmStore.EXTRA_SILENT_DURATION_MIN, 20)
+      AdhanAlarmStore.applyAutoSilentStart(context, durationMin)
       return
     }
     if (intent.action == AdhanAlarmStore.ACTION_AUTO_SILENT_END) {
@@ -869,6 +995,13 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
     }
 
     val isTest = intent.getBooleanExtra(AdhanAlarmStore.EXTRA_IS_TEST, false)
+    val prayerKey = intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_KEY) ?: "fajr"
+    val prayerLabel = intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL) ?: "Salah"
+    val prayerArabic = intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC) ?: "الصلاة"
+    val city = intent.getStringExtra(AdhanAlarmStore.EXTRA_CITY) ?: ""
+    val body = intent.getStringExtra(AdhanAlarmStore.EXTRA_BODY) ?: "Hayya ‘alas-Salah — Come to prayer."
+    val overrideSilent = intent.getBooleanExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, true)
+    AdhanAlarmStore.recordTriggerLog(context, "rx:$prayerKey:test=$isTest")
     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     val wakeLock = pm?.newWakeLock(
       PowerManager.PARTIAL_WAKE_LOCK,
@@ -882,34 +1015,16 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
 
     val serviceIntent = Intent(context, AdhanPlaybackService::class.java).apply {
       action = AdhanPlaybackService.ACTION_PLAY
-      putExtra(
-        AdhanAlarmStore.EXTRA_PRAYER_KEY,
-        intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_KEY) ?: "fajr"
-      )
-      putExtra(
-        AdhanAlarmStore.EXTRA_PRAYER_LABEL,
-        intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL) ?: "Salah"
-      )
-      putExtra(
-        AdhanAlarmStore.EXTRA_PRAYER_ARABIC,
-        intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC) ?: "الصلاة"
-      )
+      putExtra(AdhanAlarmStore.EXTRA_PRAYER_KEY, prayerKey)
+      putExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL, prayerLabel)
+      putExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC, prayerArabic)
       putExtra(
         AdhanAlarmStore.EXTRA_MUEZZIN_ID,
         intent.getStringExtra(AdhanAlarmStore.EXTRA_MUEZZIN_ID) ?: "makkah"
       )
-      putExtra(
-        AdhanAlarmStore.EXTRA_CITY,
-        intent.getStringExtra(AdhanAlarmStore.EXTRA_CITY) ?: ""
-      )
-      putExtra(
-        AdhanAlarmStore.EXTRA_BODY,
-        intent.getStringExtra(AdhanAlarmStore.EXTRA_BODY) ?: "Hayya ‘alas-Salah — Come to prayer."
-      )
-      putExtra(
-        AdhanAlarmStore.EXTRA_OVERRIDE_SILENT,
-        intent.getBooleanExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, true)
-      )
+      putExtra(AdhanAlarmStore.EXTRA_CITY, city)
+      putExtra(AdhanAlarmStore.EXTRA_BODY, body)
+      putExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, overrideSilent)
       putExtra(
         AdhanAlarmStore.EXTRA_FAJR_FADE_IN,
         intent.getBooleanExtra(AdhanAlarmStore.EXTRA_FAJR_FADE_IN, true)
@@ -919,11 +1034,16 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
 
     try {
       ContextCompat.startForegroundService(context, serviceIntent)
-    } catch (_: Exception) {
-      try {
-        context.startService(serviceIntent)
-      } catch (_: Exception) {
-      }
+    } catch (e: Exception) {
+      AdhanAlarmStore.recordTriggerLog(context, "fgs_err:\${e.javaClass.simpleName}")
+      AdhanPlaybackService.postSoundingFallbackNotification(
+        context,
+        prayerLabel,
+        prayerArabic,
+        intent.getStringExtra(AdhanAlarmStore.EXTRA_MUEZZIN_ID) ?: "makkah",
+        city,
+        body
+      )
     } finally {
       try {
         if (wakeLock?.isHeld == true) {
@@ -955,12 +1075,13 @@ class AdhanBootReceiver : BroadcastReceiver() {
     val action = intent.action ?: return
     if (
       action == Intent.ACTION_BOOT_COMPLETED ||
-      action == "android.intent.action.QUICKBOOT_POWERON" ||
       action == Intent.ACTION_MY_PACKAGE_REPLACED ||
       action == Intent.ACTION_TIME_CHANGED ||
       action == Intent.ACTION_TIMEZONE_CHANGED ||
-      action == Intent.ACTION_DATE_CHANGED
+      action == Intent.ACTION_DATE_CHANGED ||
+      action == "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
     ) {
+      AdhanAlarmStore.restoreOrphanedAlarmVolume(context)
       AdhanAlarmStore.reschedulePersisted(context)
     }
   }
@@ -981,11 +1102,13 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -997,7 +1120,9 @@ class AdhanPlaybackService : Service() {
     const val ACTION_PLAY = "${adhanPkg}.ACTION_PLAY_ADHAN"
     const val ACTION_STOP = "${adhanPkg}.ACTION_STOP_ADHAN"
     const val ACTION_ADHAN_STOPPED = "${adhanPkg}.ACTION_ADHAN_STOPPED"
-    const val CHANNEL_ID = "salah-adhan-playback-v1"
+    const val CHANNEL_ID = "salah-adhan-playback-v2"
+    const val FALLBACK_CHANNEL_ID = "salah-adhan-fallback-v1"
+    private const val LEGACY_CHANNEL_ID = "salah-adhan-playback-v1"
     const val NOTIFICATION_ID = 4401
 
     private const val MAX_PLAYBACK_MS = 4 * 60 * 1000L
@@ -1006,6 +1131,129 @@ class AdhanPlaybackService : Service() {
     @Volatile
     var isPlaying: Boolean = false
       private set
+
+    @Volatile
+    var isActive: Boolean = false
+      private set
+
+    fun resolveRawRes(context: Context, muezzinId: String): Pair<Int, String> {
+      val normalized = when (muezzinId) {
+        "madinah" -> "madinah"
+        "alaqsa" -> "alaqsa"
+        "alafasy" -> "alafasy"
+        else -> "makkah"
+      }
+      val candidates = listOf(
+        "adhan_$normalized",
+        "assets_sounds_adhan_$normalized",
+        "adhan_makkah",
+        "assets_sounds_adhan_makkah"
+      )
+      for (name in candidates) {
+        val id = context.resources.getIdentifier(name, "raw", context.packageName)
+        if (id != 0) {
+          return id to name
+        }
+      }
+      return 0 to "none"
+    }
+
+    fun postSoundingFallbackNotification(
+      context: Context,
+      prayerLabel: String,
+      prayerArabic: String,
+      muezzinId: String,
+      city: String,
+      body: String
+    ) {
+      try {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val normalized = when (muezzinId) {
+          "madinah" -> "madinah"
+          "alaqsa" -> "alaqsa"
+          "alafasy" -> "alafasy"
+          else -> "makkah"
+        }
+        var targetChannelId = "adhan-$normalized-v2"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val existing = nm.getNotificationChannel(targetChannelId)
+          if (existing == null) {
+            targetChannelId = FALLBACK_CHANNEL_ID
+            if (nm.getNotificationChannel(FALLBACK_CHANNEL_ID) == null) {
+              val (resId, _) = resolveRawRes(context, normalized)
+              val soundUri = if (resId != 0) {
+                android.net.Uri.parse("android.resource://\${context.packageName}/$resId")
+              } else {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                  ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+              }
+              val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+              val ch = NotificationChannel(
+                FALLBACK_CHANNEL_ID,
+                "Adhan Fallback Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+              ).apply {
+                description = "Backup sounding Adhan alerts if foreground playback is blocked."
+                setBypassDnd(true)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 300L, 200L, 300L)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                if (soundUri != null) {
+                  setSound(soundUri, attrs)
+                }
+              }
+              nm.createNotificationChannel(ch)
+            }
+          }
+        }
+
+        val alertIntent = Intent(context, AdhanAlertActivity::class.java).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          putExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL, prayerLabel)
+          putExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC, prayerArabic)
+          putExtra(AdhanAlarmStore.EXTRA_CITY, city)
+          putExtra(AdhanAlarmStore.EXTRA_BODY, body)
+          putExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, true)
+        }
+        val alertPi = PendingIntent.getActivity(
+          context,
+          NOTIFICATION_ID + 10,
+          alertIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val launchIntent = (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: alertIntent).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val launchPi = PendingIntent.getActivity(
+          context,
+          NOTIFICATION_ID + 11,
+          launchIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val smallIcon = if (context.applicationInfo.icon != 0) {
+          context.applicationInfo.icon
+        } else {
+          android.R.drawable.ic_lock_idle_alarm
+        }
+        val fallbackNotif = NotificationCompat.Builder(context, targetChannelId)
+          .setSmallIcon(smallIcon)
+          .setColor(0xFF064E3B.toInt())
+          .setContentTitle("Time for $prayerLabel ($prayerArabic)")
+          .setContentText(if (city.isNotEmpty()) "$city • $body" else body)
+          .setCategory(NotificationCompat.CATEGORY_ALARM)
+          .setPriority(NotificationCompat.PRIORITY_MAX)
+          .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+          .setAutoCancel(true)
+          .setContentIntent(launchPi)
+          .setFullScreenIntent(alertPi, true)
+          .build()
+        nm.notify(NOTIFICATION_ID, fallbackNotif)
+      } catch (_: Exception) {
+      }
+    }
   }
 
   private var mediaPlayer: MediaPlayer? = null
@@ -1036,30 +1284,55 @@ class AdhanPlaybackService : Service() {
     val body = intent?.getStringExtra(AdhanAlarmStore.EXTRA_BODY) ?: "Hayya ‘alas-Salah — Come to prayer."
     val overrideSilent = intent?.getBooleanExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, true) ?: true
     val fajrFadeIn = intent?.getBooleanExtra(AdhanAlarmStore.EXTRA_FAJR_FADE_IN, true) ?: true
-
-    ensurePlaybackChannel()
-    val notification = buildNotification(prayerLabel, prayerArabic, city, body, overrideSilent)
-    startForegroundCompat(notification)
-
-    acquireWakeLock()
-    stopPlayback()
-    clearAutoStop()
+    val isTest = intent?.getBooleanExtra(AdhanAlarmStore.EXTRA_IS_TEST, false) ?: false
 
     audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
     val shouldVibrateOnly = !overrideSilent && ringerMode != AudioManager.RINGER_MODE_NORMAL
 
+    ensurePlaybackChannel()
+    val alertIntent = buildAlertIntent(prayerLabel, prayerArabic, city, body, overrideSilent)
+    val notification = buildNotification(prayerLabel, prayerArabic, city, body, alertIntent, !shouldVibrateOnly)
+    isActive = !shouldVibrateOnly
+    try {
+      startForegroundCompat(notification)
+    } catch (e: Exception) {
+      isActive = false
+      AdhanAlarmStore.recordTriggerLog(this, "sf_err:\${e.javaClass.simpleName}")
+      postSoundingFallbackNotification(this, prayerLabel, prayerArabic, muezzinId, city, body)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    acquireWakeLock()
+    stopPlayback(resetActive = false)
+    clearAutoStop()
+    AdhanAlarmStore.restoreOrphanedAlarmVolume(this)
+
     if (shouldVibrateOnly) {
       isPlaying = false
-      triggerVibration()
+      isActive = false
+      if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+        triggerVibration(false)
+      }
       scheduleAutoStop(VIBRATE_ONLY_DISMISS_MS)
     } else {
-      triggerVibration()
+      val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+      val screenLockedOrOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+      triggerVibration(true)
       val shouldFadeIn = prayerKey == "fajr" && fajrFadeIn
       val started = startAdhanAudio(muezzinId, overrideSilent, shouldFadeIn)
       if (!started) {
+        isActive = false
         scheduleAutoStop(VIBRATE_ONLY_DISMISS_MS)
       } else {
+        if (screenLockedOrOff || isTest) {
+          try {
+            startActivity(alertIntent)
+          } catch (_: Exception) {
+          }
+        }
         scheduleAutoStop(MAX_PLAYBACK_MS)
       }
     }
@@ -1070,6 +1343,10 @@ class AdhanPlaybackService : Service() {
   private fun ensurePlaybackChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    try {
+      nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+    } catch (_: Exception) {
+    }
     val existing = nm.getNotificationChannel(CHANNEL_ID)
     if (existing != null) return
 
@@ -1088,14 +1365,14 @@ class AdhanPlaybackService : Service() {
     nm.createNotificationChannel(channel)
   }
 
-  private fun buildNotification(
+  private fun buildAlertIntent(
     prayerLabel: String,
     prayerArabic: String,
     city: String,
     body: String,
     overrideSilent: Boolean
-  ): Notification {
-    val alertIntent = Intent(this, AdhanAlertActivity::class.java).apply {
+  ): Intent {
+    return Intent(this, AdhanAlertActivity::class.java).apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
       putExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL, prayerLabel)
       putExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC, prayerArabic)
@@ -1103,6 +1380,16 @@ class AdhanPlaybackService : Service() {
       putExtra(AdhanAlarmStore.EXTRA_BODY, body)
       putExtra(AdhanAlarmStore.EXTRA_OVERRIDE_SILENT, overrideSilent)
     }
+  }
+
+  private fun buildNotification(
+    prayerLabel: String,
+    prayerArabic: String,
+    city: String,
+    body: String,
+    alertIntent: Intent,
+    useFullScreen: Boolean
+  ): Notification {
     val alertPi = PendingIntent.getActivity(
       this,
       NOTIFICATION_ID,
@@ -1110,10 +1397,10 @@ class AdhanPlaybackService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val stopIntent = Intent(this, AdhanPlaybackService::class.java).apply {
-      action = ACTION_STOP
+    val stopIntent = Intent(this, AdhanAlarmReceiver::class.java).apply {
+      action = AdhanAlarmStore.ACTION_STOP_ADHAN_BROADCAST
     }
-    val stopPi = PendingIntent.getService(
+    val stopPi = PendingIntent.getBroadcast(
       this,
       NOTIFICATION_ID + 1,
       stopIntent,
@@ -1128,21 +1415,36 @@ class AdhanPlaybackService : Service() {
 
     val contentLine = if (city.isNotEmpty()) "$city • $body" else body
 
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    val contentPi = if (useFullScreen) {
+      alertPi
+    } else {
+      val launchIntent = (packageManager.getLaunchIntentForPackage(packageName) ?: alertIntent).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      }
+      PendingIntent.getActivity(
+        this,
+        NOTIFICATION_ID + 2,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+    }
+
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(smallIcon)
       .setColor(0xFF064E3B.toInt())
       .setContentTitle("Time for $prayerLabel ($prayerArabic)")
       .setContentText(contentLine)
-      .setCategory(NotificationCompat.CATEGORY_ALARM)
+      .setCategory(if (useFullScreen) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setOngoing(true)
-      .setAutoCancel(false)
-      .setSilent(true)
-      .setContentIntent(alertPi)
-      .setFullScreenIntent(alertPi, true)
+      .setOngoing(useFullScreen)
+      .setAutoCancel(!useFullScreen)
+      .setContentIntent(contentPi)
       .addAction(0, "Stop Adhan", stopPi)
-      .build()
+    if (useFullScreen) {
+      builder.setFullScreenIntent(alertPi, true)
+    }
+    return builder.build()
   }
 
   private fun startForegroundCompat(notification: Notification) {
@@ -1188,30 +1490,27 @@ class AdhanPlaybackService : Service() {
     }
   }
 
-  private fun resolveRawResId(muezzinId: String): Int {
-    val rawName = when (muezzinId) {
-      "madinah" -> "adhan_madinah"
-      "alaqsa" -> "adhan_alaqsa"
-      "alafasy" -> "adhan_alafasy"
-      else -> "adhan_makkah"
+  private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    if (
+      focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+      focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+    ) {
+      stopSelf()
     }
-    val resId = resources.getIdentifier(rawName, "raw", packageName)
-    if (resId != 0) return resId
-    return resources.getIdentifier("adhan_makkah", "raw", packageName)
   }
 
-  private fun requestAlarmAudioFocus() {
+  private fun requestAlarmAudioFocus(useAlarmUsage: Boolean) {
     val am = audioManager ?: return
     val attrs = AudioAttributes.Builder()
-      .setUsage(AudioAttributes.USAGE_ALARM)
-      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+      .setUsage(if (useAlarmUsage) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
+      .setContentType(if (useAlarmUsage) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
       .build()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(attrs)
         .setAcceptsDelayedFocusGain(false)
-        .setOnAudioFocusChangeListener { }
+        .setOnAudioFocusChangeListener(audioFocusListener)
         .build()
       focusRequest = req
       try {
@@ -1220,7 +1519,11 @@ class AdhanPlaybackService : Service() {
       }
     } else {
       @Suppress("DEPRECATION")
-      am.requestAudioFocus(null, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      am.requestAudioFocus(
+        audioFocusListener,
+        if (useAlarmUsage) AudioManager.STREAM_ALARM else AudioManager.STREAM_NOTIFICATION,
+        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+      )
     }
   }
 
@@ -1231,7 +1534,7 @@ class AdhanPlaybackService : Service() {
         focusRequest?.let { am.abandonAudioFocusRequest(it) }
       } else {
         @Suppress("DEPRECATION")
-        am.abandonAudioFocus(null)
+        am.abandonAudioFocus(audioFocusListener)
       }
     } catch (_: Exception) {
     } finally {
@@ -1239,15 +1542,16 @@ class AdhanPlaybackService : Service() {
     }
   }
 
-  private fun boostAlarmVolumeIfZero(overrideSilent: Boolean) {
+  private fun boostAlarmVolumeIfLow(overrideSilent: Boolean) {
     if (!overrideSilent) return
     val am = audioManager ?: return
     try {
       val current = am.getStreamVolume(AudioManager.STREAM_ALARM)
-      if (current == 0) {
-        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-        val target = (maxVol * 0.7f).toInt().coerceAtLeast(1)
-        savedAlarmVolume = 0
+      val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+      val target = (maxVol * 0.8f).toInt().coerceAtLeast(1)
+      if (current < target) {
+        savedAlarmVolume = current
+        AdhanAlarmStore.saveAlarmVolumeBackup(this, current)
         am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
       }
     } catch (_: Exception) {
@@ -1255,11 +1559,22 @@ class AdhanPlaybackService : Service() {
   }
 
   private fun restoreAlarmVolume() {
-    val prev = savedAlarmVolume ?: return
+    val prev = savedAlarmVolume
     savedAlarmVolume = null
-    try {
-      audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
-    } catch (_: Exception) {
+    if (prev != null) {
+      try {
+        audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
+      } catch (_: Exception) {
+      }
+      try {
+        getSharedPreferences("salah_adhan_alarms_v1", Context.MODE_PRIVATE)
+          .edit()
+          .remove(AdhanAlarmStore.KEY_SAVED_ALARM_VOL)
+          .apply()
+      } catch (_: Exception) {
+      }
+    } else {
+      AdhanAlarmStore.restoreOrphanedAlarmVolume(this)
     }
   }
 
@@ -1268,25 +1583,37 @@ class AdhanPlaybackService : Service() {
     overrideSilent: Boolean,
     gentleFadeIn: Boolean
   ): Boolean {
-    val resId = resolveRawResId(muezzinId)
-    if (resId == 0) return false
+    val (resId, resName) = resolveRawRes(this, muezzinId)
 
-    requestAlarmAudioFocus()
-    boostAlarmVolumeIfZero(overrideSilent)
+    requestAlarmAudioFocus(overrideSilent)
+    boostAlarmVolumeIfLow(overrideSilent)
 
     return try {
       val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .setUsage(if (overrideSilent) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
+        .setContentType(if (overrideSilent) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
       val player = MediaPlayer()
       player.setAudioAttributes(attrs)
-      val afd = resources.openRawResourceFd(resId)
-      try {
-        player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-      } finally {
-        afd.close()
+      val resolvedLabel = if (resId != 0) {
+        val afd = resources.openRawResourceFd(resId)
+        try {
+          player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+        } finally {
+          afd.close()
+        }
+        resName
+      } else {
+        val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+          ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        if (fallbackUri == null) {
+          player.release()
+          AdhanAlarmStore.recordTriggerLog(this, "audio_err:no_source")
+          return false
+        }
+        player.setDataSource(this, fallbackUri)
+        "system_alarm"
       }
       player.isLooping = false
       player.setOnCompletionListener {
@@ -1305,11 +1632,16 @@ class AdhanPlaybackService : Service() {
       player.start()
       mediaPlayer = player
       isPlaying = true
+      AdhanAlarmStore.recordTriggerLog(
+        this,
+        "play:$resolvedLabel:fade=$gentleFadeIn:override=$overrideSilent"
+      )
       if (gentleFadeIn) {
         startGentleFadeIn(player)
       }
       true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      AdhanAlarmStore.recordTriggerLog(this, "audio_err:\${e.javaClass.simpleName}")
       stopPlayback()
       false
     }
@@ -1346,7 +1678,7 @@ class AdhanPlaybackService : Service() {
     fadeRunnable = null
   }
 
-  private fun triggerVibration() {
+  private fun triggerVibration(useAlarmUsage: Boolean) {
     try {
       val pattern = longArrayOf(0L, 400L, 250L, 400L)
       val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1357,7 +1689,18 @@ class AdhanPlaybackService : Service() {
         getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
       }
       if (vibrator == null || !vibrator.hasVibrator()) return
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      if (useAlarmUsage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val attrs = VibrationAttributes.Builder()
+          .setUsage(VibrationAttributes.USAGE_ALARM)
+          .build()
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), attrs)
+      } else if (useAlarmUsage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_ALARM)
+          .build()
+        @Suppress("DEPRECATION")
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), attrs)
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
       } else {
         @Suppress("DEPRECATION")
@@ -1381,7 +1724,7 @@ class AdhanPlaybackService : Service() {
     autoStopRunnable = null
   }
 
-  private fun stopPlayback() {
+  private fun stopPlayback(resetActive: Boolean = true) {
     clearAutoStop()
     clearFadeIn()
     try {
@@ -1396,6 +1739,9 @@ class AdhanPlaybackService : Service() {
       mediaPlayer = null
     }
     isPlaying = false
+    if (resetActive) {
+      isActive = false
+    }
     abandonAlarmAudioFocus()
     restoreAlarmVolume()
   }
@@ -1403,6 +1749,11 @@ class AdhanPlaybackService : Service() {
   override fun onDestroy() {
     stopPlayback()
     releaseWakeLock()
+    try {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(NOTIFICATION_ID)
+    } catch (_: Exception) {
+    }
     try {
       sendBroadcast(Intent(ACTION_ADHAN_STOPPED).setPackage(packageName))
     } catch (_: Exception) {
@@ -1433,6 +1784,11 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 class AdhanAlertActivity : Activity() {
+  private var arabicTextView: TextView? = null
+  private var titleTextView: TextView? = null
+  private var subtitleTextView: TextView? = null
+  private var screenWakeLock: android.os.PowerManager.WakeLock? = null
+
   private val stopReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (!isFinishing && !isDestroyed) {
@@ -1465,10 +1821,20 @@ class AdhanAlertActivity : Activity() {
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-    val prayerLabel = intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL) ?: "Salah"
-    val prayerArabic = intent.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC) ?: "الصلاة"
-    val city = intent.getStringExtra(AdhanAlarmStore.EXTRA_CITY) ?: ""
-    val body = intent.getStringExtra(AdhanAlarmStore.EXTRA_BODY) ?: "Hayya ‘alas-Salah — Come to prayer."
+    try {
+      val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+      @Suppress("DEPRECATION")
+      screenWakeLock = pm?.newWakeLock(
+        android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+          android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or
+          android.os.PowerManager.ON_AFTER_RELEASE,
+        "salah:AdhanScreenWakeLock"
+      )?.apply {
+        setReferenceCounted(false)
+        acquire(5_000L)
+      }
+    } catch (_: Exception) {
+    }
 
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -1491,40 +1857,41 @@ class AdhanAlertActivity : Activity() {
     ).apply { bottomMargin = dp(20) })
 
     val arabicView = TextView(this).apply {
-      text = prayerArabic
       setTextColor(Color.parseColor("#F2D67B"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
       typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
       gravity = Gravity.CENTER
     }
+    arabicTextView = arabicView
     root.addView(arabicView, LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { bottomMargin = dp(8) })
 
     val titleView = TextView(this).apply {
-      text = "Time for $prayerLabel"
       setTextColor(Color.parseColor("#FAF6EE"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
       typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
       gravity = Gravity.CENTER
     }
+    titleTextView = titleView
     root.addView(titleView, LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { bottomMargin = dp(10) })
 
-    val subtitleText = if (city.isNotEmpty()) "$city • $body" else body
     val subtitleView = TextView(this).apply {
-      text = subtitleText
       setTextColor(Color.parseColor("#D6EFE6"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
       gravity = Gravity.CENTER
     }
+    subtitleTextView = subtitleView
     root.addView(subtitleView, LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { bottomMargin = dp(20) })
+
+    bindIntentData(intent)
 
     // Dua After Adhan card (আজানের পরের মাসনুন দোয়া)
     val duaBg = GradientDrawable().apply {
@@ -1629,6 +1996,13 @@ class AdhanAlertActivity : Activity() {
       setPadding(dp(24), dp(12), dp(24), dp(12))
       setOnClickListener {
         sendStopIntent()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            km?.requestDismissKeyguard(this@AdhanAlertActivity, null)
+          } catch (_: Exception) {
+          }
+        }
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent != null) {
           launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -1641,6 +2015,16 @@ class AdhanAlertActivity : Activity() {
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ))
+
+    val baseH = dp(28)
+    val baseV = dp(48)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      root.setOnApplyWindowInsetsListener { v, insets ->
+        val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        v.setPadding(baseH + bars.left, maxOf(baseV, bars.top + dp(16)), baseH + bars.right, maxOf(baseV, bars.bottom + dp(16)))
+        insets
+      }
+    }
 
     val scroll = android.widget.ScrollView(this).apply {
       isFillViewport = true
@@ -1657,6 +2041,35 @@ class AdhanAlertActivity : Activity() {
     )
   }
 
+  private fun bindIntentData(targetIntent: Intent?) {
+    val prayerLabel = targetIntent?.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_LABEL) ?: "Salah"
+    val prayerArabic = targetIntent?.getStringExtra(AdhanAlarmStore.EXTRA_PRAYER_ARABIC) ?: "الصلاة"
+    val city = targetIntent?.getStringExtra(AdhanAlarmStore.EXTRA_CITY) ?: ""
+    val body = targetIntent?.getStringExtra(AdhanAlarmStore.EXTRA_BODY) ?: "Hayya ‘alas-Salah — Come to prayer."
+    arabicTextView?.text = prayerArabic
+    titleTextView?.text = "Time for $prayerLabel"
+    subtitleTextView?.text = if (city.isNotEmpty()) "$city • $body" else body
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (!AdhanPlaybackService.isPlaying && !AdhanPlaybackService.isActive && !isFinishing) {
+      finish()
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onBackPressed() {
+    sendStopIntent()
+    super.onBackPressed()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    bindIntentData(intent)
+  }
+
   private fun sendStopIntent() {
     try {
       val stopIntent = Intent(this, AdhanPlaybackService::class.java).apply {
@@ -1668,6 +2081,14 @@ class AdhanAlertActivity : Activity() {
   }
 
   override fun onDestroy() {
+    try {
+      if (screenWakeLock?.isHeld == true) {
+        screenWakeLock?.release()
+      }
+    } catch (_: Exception) {
+    } finally {
+      screenWakeLock = null
+    }
     try {
       unregisterReceiver(stopReceiver)
     } catch (_: Exception) {
@@ -1731,7 +2152,7 @@ class AdhanAlarmModule(
       val alarm = ScheduledAdhanAlarm(
         id = AdhanAlarmStore.TEST_REQUEST_CODE,
         triggerAtMs = System.currentTimeMillis() + delayMs,
-        prayerKey = "fajr",
+        prayerKey = "test",
         prayerLabel = prayerLabel,
         prayerArabic = prayerArabic,
         muezzinId = muezzinId,
@@ -1805,6 +2226,95 @@ class AdhanAlarmModule(
       promise.resolve(true)
     } catch (_: Exception) {
       promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun canUseFullScreenIntent(promise: Promise) {
+    try {
+      if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        promise.resolve(true)
+        return
+      }
+      val nm = reactApplicationContext.getSystemService(
+        android.content.Context.NOTIFICATION_SERVICE
+      ) as? android.app.NotificationManager
+      promise.resolve(nm?.canUseFullScreenIntent() ?: false)
+    } catch (_: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun openFullScreenIntentSettings(promise: Promise) {
+    try {
+      val pkgUri = android.net.Uri.parse("package:\${reactApplicationContext.packageName}")
+      val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri)
+      } else {
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+      }.apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      reactApplicationContext.startActivity(intent)
+      promise.resolve(true)
+    } catch (_: Exception) {
+      try {
+        val fallback = Intent(
+          android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          android.net.Uri.parse("package:\${reactApplicationContext.packageName}")
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        reactApplicationContext.startActivity(fallback)
+        promise.resolve(true)
+      } catch (_: Exception) {
+        promise.resolve(false)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun getDiagnostics(promise: Promise) {
+    try {
+      val muezzin = AdhanAlarmStore.getSavedConfig(reactApplicationContext)?.muezzinId ?: "makkah"
+      val (resId, resName) = AdhanPlaybackService.resolveRawRes(reactApplicationContext, muezzin)
+      val nm = reactApplicationContext.getSystemService(
+        android.content.Context.NOTIFICATION_SERVICE
+      ) as? android.app.NotificationManager
+      val fullScreenAllowed = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        true
+      } else {
+        nm?.canUseFullScreenIntent() ?: false
+      }
+      val dndAllowed = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) {
+        true
+      } else {
+        nm?.isNotificationPolicyAccessGranted ?: false
+      }
+      val notificationsEnabled = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+        nm?.areNotificationsEnabled() ?: true
+      } else {
+        true
+      }
+      val isTotalSilenceDnd = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        nm?.currentInterruptionFilter == android.app.NotificationManager.INTERRUPTION_FILTER_NONE
+      } else {
+        false
+      }
+      val obj = org.json.JSONObject().apply {
+        put("rawAudioFound", resId != 0)
+        put("rawResName", resName)
+        put("exactAlarmsAllowed", AdhanAlarmStore.canScheduleExactAlarms(reactApplicationContext))
+        put("fullScreenIntentAllowed", fullScreenAllowed)
+        put("dndAllowed", dndAllowed)
+        put("notificationsEnabled", notificationsEnabled)
+        put("isTotalSilenceDnd", isTotalSilenceDnd)
+        put("lastTriggerLog", AdhanAlarmStore.getLastTriggerLog(reactApplicationContext))
+      }
+      promise.resolve(obj.toString())
+    } catch (e: Exception) {
+      promise.reject("ADHAN_DIAG_ERROR", e.message ?: "Failed to read diagnostics", e)
     }
   }
 
@@ -2078,11 +2588,11 @@ function applyAdhanManifest(androidManifest) {
       {
         action: [
           { $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } },
-          { $: { 'android:name': 'android.intent.action.QUICKBOOT_POWERON' } },
           { $: { 'android:name': 'android.intent.action.MY_PACKAGE_REPLACED' } },
           { $: { 'android:name': 'android.intent.action.TIME_SET' } },
           { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
           { $: { 'android:name': 'android.intent.action.DATE_CHANGED' } },
+          { $: { 'android:name': 'android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED' } },
         ],
       },
     ],
@@ -2115,7 +2625,8 @@ function applyAdhanManifest(androidManifest) {
     $: {
       'android:name': '.adhan.AdhanAlertActivity',
       'android:exported': 'false',
-      'android:launchMode': 'singleTop',
+      'android:launchMode': 'singleInstance',
+      'android:taskAffinity': '',
       'android:showWhenLocked': 'true',
       'android:turnScreenOn': 'true',
       'android:excludeFromRecents': 'true',
@@ -2266,6 +2777,15 @@ function writeAdhanNativeFiles(platformProjectRoot, basePkg) {
   fs.writeFileSync(path.join(drawableDir, 'salah_widget_bg.xml'), widgetBgXml, 'utf8');
   fs.writeFileSync(path.join(layoutDir, 'salah_prayer_widget.xml'), widgetLayoutXml, 'utf8');
   fs.writeFileSync(path.join(xmlDir, 'salah_prayer_widget_info.xml'), widgetInfoXml, 'utf8');
+
+  // Keep raw Adhan MP3 files & widget XML resources from being removed by R8 shrinkResources
+  const rawDir = path.join(resRoot, 'raw');
+  fs.mkdirSync(rawDir, { recursive: true });
+  const keepXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+  tools:keep="@raw/adhan_*,@raw/assets_sounds_adhan_*,@layout/salah_prayer_widget,@drawable/salah_widget_bg,@xml/salah_prayer_widget_info" />
+`;
+  fs.writeFileSync(path.join(rawDir, 'keep.xml'), keepXml, 'utf8');
 
   const proguardPath = path.join(platformProjectRoot, 'app', 'proguard-rules.pro');
   const keepRule = `-keep class ${basePkg}.adhan.** { *; }`;

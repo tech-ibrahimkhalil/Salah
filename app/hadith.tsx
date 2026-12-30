@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -16,10 +16,12 @@ import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { ShareCardModal, type ShareCardPayload } from '@/src/components/ShareCardModal';
+import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { HADITH_40 } from '@/src/data/hadith40';
 import { useAppStrings } from '@/src/i18n/translations';
+import { normalizeArabicForSearch } from '@/src/services/quranService';
 import {
   stopSpeaking,
   subscribeSpeech,
@@ -31,18 +33,21 @@ export default function HadithScreen() {
   const { colors } = useAppTheme();
   const { t, isBn } = useAppStrings();
   const { settings, toggleFavoriteHadith } = useSettings();
+  const { stopAdhan, isPlaying, togglePlayPause } = useAudio();
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'favorites'>('all');
   const [copiedNum, setCopiedNum] = useState<number | null>(null);
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const unsub = subscribeSpeech(setActiveSpeechId);
     return () => {
       unsub();
       stopSpeaking().catch(() => {});
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -50,20 +55,25 @@ export default function HadithScreen() {
   const lang = settings.translationLanguage;
   const showEn = lang === 'en' || lang === 'both';
   const showBn = lang === 'bn' || lang === 'both';
+  const preferBn = showBn && !showEn;
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
+    const q = trimmed.toLowerCase();
+    const normAr = normalizeArabicForSearch(trimmed);
+    const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
     return HADITH_40.filter((h) => {
       if (filter === 'favorites' && !favList.includes(h.number)) return false;
       if (!q) return true;
       return (
         String(h.number).includes(q) ||
         h.titleEn.toLowerCase().includes(q) ||
-        h.titleBn.includes(query.trim()) ||
+        h.titleBn.includes(trimmed) ||
         h.topicEn.toLowerCase().includes(q) ||
+        h.topicBn.includes(trimmed) ||
         h.translationEn.toLowerCase().includes(q) ||
-        h.translationBn.includes(query.trim()) ||
-        h.arabic.includes(query.trim()) ||
+        h.translationBn.includes(trimmed) ||
+        (hasArabic ? normalizeArabicForSearch(h.arabic).includes(normAr) : h.arabic.includes(trimmed)) ||
         h.reference.toLowerCase().includes(q)
       );
     });
@@ -73,7 +83,11 @@ export default function HadithScreen() {
     try {
       await Clipboard.setStringAsync(`${title}\n\n${arabic}\n\n${en}\n${bn}\n(${ref})`);
       setCopiedNum(num);
-      setTimeout(() => setCopiedNum((prev) => (prev === num ? null : prev)), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(
+        () => setCopiedNum((prev) => (prev === num ? null : prev)),
+        1500
+      );
     } catch {}
   };
 
@@ -210,11 +224,20 @@ export default function HadithScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.topicTag, { color: colors.gold }]}>
-                    {(isBn ? item.topicBn : item.topicEn).toUpperCase()}
+                    {preferBn
+                      ? item.topicBn
+                      : lang === 'both'
+                      ? `${item.topicEn.toUpperCase()} • ${item.topicBn}`
+                      : item.topicEn.toUpperCase()}
                   </Text>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>
-                    {isBn ? item.titleBn : item.titleEn}
+                    {preferBn ? item.titleBn : item.titleEn}
                   </Text>
+                  {lang === 'both' ? (
+                    <Text style={[styles.translationBn, { color: colors.textMuted, fontSize: 13 }]}>
+                      {item.titleBn}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
 
@@ -234,7 +257,7 @@ export default function HadithScreen() {
               ) : null}
 
               <Text style={[styles.narratorText, { color: colors.textMuted }]}>
-                {isBn ? `বর্ণনায়: ${item.narratorBn}` : `Narrated by ${item.narratorEn}`} •{' '}
+                {preferBn ? `বর্ণনায়: ${item.narratorBn}` : `Narrated by ${item.narratorEn}`} •{' '}
                 {item.reference}
               </Text>
 
@@ -245,6 +268,10 @@ export default function HadithScreen() {
                       id: speechId,
                       text: item.arabic,
                       language: 'ar-SA',
+                      onStartCallback: () => {
+                        stopAdhan();
+                        if (isPlaying) togglePlayPause();
+                      },
                     })
                   }
                   style={[
@@ -261,7 +288,7 @@ export default function HadithScreen() {
                       styles.actionText,
                       { color: speaking ? '#043528' : colors.text },
                     ]}>
-                    {speaking ? 'Stop' : 'Listen'}
+                    {speaking ? (preferBn ? 'বন্ধ' : 'Stop') : preferBn ? 'শুনুন' : 'Listen'}
                   </Text>
                 </Pressable>
 
@@ -315,7 +342,7 @@ export default function HadithScreen() {
           <View style={styles.emptyBox}>
             <Ionicons name="book-outline" size={36} color={colors.textMuted} />
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              No matching Hadiths found.
+              {preferBn ? 'কোনো মিল পাওয়া যায়নি।' : 'No matching Hadiths found.'}
             </Text>
           </View>
         }

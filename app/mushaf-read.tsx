@@ -8,13 +8,18 @@ import {
 } from '@/src/components/MushafReaderView';
 import { OfflineDownloadsModal } from '@/src/components/OfflineDownloadsModal';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
+import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { Spacing } from '@/src/theme/colors';
+import { getReadingPalette } from '@/src/theme/readingThemes';
 
 export default function MushafReadScreen() {
   const { edition } = useLocalSearchParams<{ edition?: string }>();
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
+  const { settings } = useSettings();
+  const palette = getReadingPalette(settings.readingTheme ?? 'default', colors, isDark);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const resolvedEdition: MushafEdition =
     edition === 'madinah' ? 'madinah' : 'hafezi';
@@ -27,19 +32,23 @@ export default function MushafReadScreen() {
         styles.root,
         {
           backgroundColor:
-            resolvedEdition === 'madinah' ? '#F3ECD8' : colors.background,
+            resolvedEdition === 'madinah' ? '#F3ECD8' : palette.screenBg,
         },
       ]}>
       <MushafReaderView
         edition={resolvedEdition}
+        refreshToken={refreshTick}
         isFullscreen
-        onExitFullscreen={() => router.back()}
+        onExitFullscreen={() =>
+          router.canGoBack() ? router.back() : router.replace('/(tabs)/quran')
+        }
         onOpenDownloads={() => setDownloadsOpen(true)}
       />
 
       <OfflineDownloadsModal
         visible={downloadsOpen}
         onClose={() => setDownloadsOpen(false)}
+        onChanged={() => setRefreshTick((v) => v + 1)}
       />
     </ScreenContainer>
   );

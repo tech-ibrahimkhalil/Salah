@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 type SpeechListener = (activeId: string | null) => void;
 
 let currentSpeechId: string | null = null;
+let speechSeq = 0;
 const listeners = new Set<SpeechListener>();
 
 function notify(id: string | null) {
@@ -24,6 +25,7 @@ export function getActiveSpeechId(): string | null {
 }
 
 export async function stopSpeaking(): Promise<void> {
+  speechSeq++;
   try {
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -61,8 +63,21 @@ export async function toggleSpeakText({
   }
 
   onStartCallback?.();
-  await stopSpeaking();
+  // Set active ID synchronously so rapid double-taps cannot bypass the toggle check
+  const mySeq = ++speechSeq;
   notify(id);
+
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } else {
+      await Speech.stop();
+    }
+  } catch {}
+
+  if (mySeq !== speechSeq) return;
 
   try {
     if (Platform.OS === 'web') {
@@ -71,15 +86,15 @@ export async function toggleSpeakText({
         utterance.lang = language;
         utterance.rate = rate;
         utterance.onend = () => {
-          if (currentSpeechId === id) notify(null);
+          if (mySeq === speechSeq && currentSpeechId === id) notify(null);
         };
         utterance.onerror = () => {
-          if (currentSpeechId === id) notify(null);
+          if (mySeq === speechSeq && currentSpeechId === id) notify(null);
         };
         window.speechSynthesis.speak(utterance);
         return;
       }
-      notify(null);
+      if (mySeq === speechSeq) notify(null);
       return;
     }
 
@@ -87,16 +102,16 @@ export async function toggleSpeakText({
       language,
       rate,
       onDone: () => {
-        if (currentSpeechId === id) notify(null);
+        if (mySeq === speechSeq && currentSpeechId === id) notify(null);
       },
       onStopped: () => {
-        if (currentSpeechId === id) notify(null);
+        if (mySeq === speechSeq && currentSpeechId === id) notify(null);
       },
       onError: () => {
-        if (currentSpeechId === id) notify(null);
+        if (mySeq === speechSeq && currentSpeechId === id) notify(null);
       },
     });
   } catch {
-    notify(null);
+    if (mySeq === speechSeq) notify(null);
   }
 }

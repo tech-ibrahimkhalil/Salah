@@ -191,7 +191,14 @@ export function normalizeArabicForSearch(text: string): string {
     .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ى/g, 'ي')
+    .replace(/ی/g, 'ي')
+    .replace(/ک|ڪ/g, 'ك')
+    .replace(/ہ|ھ/g, 'ه')
     .replace(/ة/g, 'ه')
+    // Normalize Quranic Uthmani/Indo-Pak rasm (الصلوة/الزكوة/الحياة) so standard spelling matches
+    .replace(/لوه/g, 'لاه')
+    .replace(/كوه/g, 'كاه')
+    .replace(/يوه/g, 'ياه')
     .toLowerCase();
 }
 

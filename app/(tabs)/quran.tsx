@@ -88,8 +88,24 @@ export default function QuranDirectoryScreen() {
 
   const ayahSearch = useMemo(() => {
     if (trimmedQuery.length < 2) return { results: [], totalCount: 0 };
-    return searchQuranAyahsWithTotal(trimmedQuery, showAllAyahs ? 6236 : 80);
-  }, [trimmedQuery, showAllAyahs]);
+    const raw = searchQuranAyahsWithTotal(
+      trimmedQuery,
+      filter === 'all' ? (showAllAyahs ? 6236 : 80) : 6236
+    );
+    if (filter === 'all') return raw;
+    const allowedSurahs = new Set(
+      SURAHS.filter((s) => {
+        if (filter === 'Meccan') return s.revelationType === 'Meccan';
+        if (filter === 'Medinan') return s.revelationType === 'Medinan';
+        return bookmarkedSurahSet.has(s.number);
+      }).map((s) => s.number)
+    );
+    const filtered = raw.results.filter((a) => allowedSurahs.has(a.surahNumber));
+    return {
+      totalCount: filtered.length,
+      results: showAllAyahs ? filtered : filtered.slice(0, 80),
+    };
+  }, [trimmedQuery, showAllAyahs, filter, bookmarkedSurahSet]);
   const ayahResults = ayahSearch.results;
   const ayahTotalCount = ayahSearch.totalCount;
 
@@ -129,7 +145,11 @@ export default function QuranDirectoryScreen() {
   };
 
   const handleQuickPlay = (surah: SurahMeta) => {
-    if (quranTrack?.surahNumber === surah.number && quranTrack.mode === 'surah') {
+    if (
+      quranTrack?.surahNumber === surah.number &&
+      quranTrack.mode === 'surah' &&
+      quranTrack.reciterId === settings.defaultReciter
+    ) {
       togglePlayPause();
     } else {
       playSurah(surah.number, settings.defaultReciter);
@@ -168,7 +188,10 @@ export default function QuranDirectoryScreen() {
             onPress={() =>
               router.push({
                 pathname: '/surah/[id]',
-                params: { id: String(settings.lastRead!.surahNumber) },
+                params: {
+                  id: String(settings.lastRead!.surahNumber),
+                  ayah: String(settings.lastRead!.ayahNumber),
+                },
               })
             }
             style={styles.continueCard}>
@@ -602,7 +625,9 @@ export default function QuranDirectoryScreen() {
         <View style={styles.mushafPane}>
           {renderTopBannerAndSwitcher()}
           <MushafReaderView
+            key={viewMode}
             edition={viewMode}
+            refreshToken={offlineTick}
             onOpenDownloads={() => setDownloadsOpen(true)}
           />
         </View>

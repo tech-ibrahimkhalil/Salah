@@ -8,6 +8,7 @@ import { IslamicPattern } from '@/src/components/IslamicPattern';
 import { LanguageTogglePill } from '@/src/components/LanguageTogglePill';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { ShareCardModal, type ShareCardPayload } from '@/src/components/ShareCardModal';
+import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import {
@@ -31,6 +32,7 @@ export default function HajjUmrahScreen() {
   const { colors } = useAppTheme();
   const { isBn, t } = useAppStrings();
   const { settings } = useSettings();
+  const { stopAdhan, isPlaying, togglePlayPause } = useAudio();
   const [tab, setTab] = useState<GuideTab>('umrah');
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
@@ -45,11 +47,17 @@ export default function HajjUmrahScreen() {
 
   const showEn = settings.translationLanguage === 'en' || settings.translationLanguage === 'both';
   const showBn = settings.translationLanguage === 'bn' || settings.translationLanguage === 'both';
+  const preferBn = showBn && !showEn;
+  const bothLang = showEn && showBn;
+
+  const stopOtherAudio = () => {
+    stopAdhan();
+    if (isPlaying) togglePlayPause();
+  };
 
   const renderStepCard = (item: HajjUmrahStep) => {
     const speechId = `${tab}-${item.step}`;
     const speaking = activeSpeechId === speechId;
-    const details = isBn ? item.detailsBn : item.detailsEn;
 
     return (
       <View
@@ -66,28 +74,45 @@ export default function HajjUmrahScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>
-              {isBn ? item.titleBn : item.titleEn}
+              {preferBn ? item.titleBn : item.titleEn}
             </Text>
+            {bothLang ? (
+              <Text style={[styles.transTextBn, { color: colors.textMuted, fontSize: 12 }]}>
+                {item.titleBn}
+              </Text>
+            ) : null}
             <Text style={[styles.cardSub, { color: colors.textMuted }]}>
-              {isBn ? item.subtitleBn : item.subtitleEn}
+              {preferBn ? item.subtitleBn : item.subtitleEn}
             </Text>
           </View>
           <View style={[styles.rulingBadge, { backgroundColor: colors.goldSoft }]}>
             <Text style={[styles.rulingText, { color: colors.gold }]}>
-              {isBn ? item.rulingBn : item.rulingEn}
+              {preferBn ? item.rulingBn : item.rulingEn}
             </Text>
           </View>
         </View>
 
         <View style={styles.bullets}>
-          {details.map((line, i) => (
-            <View key={i} style={styles.bulletRow}>
-              <View style={[styles.bulletDot, { backgroundColor: colors.gold }]} />
-              <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: isBn ? Fonts.bangla : Fonts.regular }]}>
-                {line}
-              </Text>
-            </View>
-          ))}
+          {showEn
+            ? item.detailsEn.map((line, i) => (
+                <View key={`en-${i}`} style={styles.bulletRow}>
+                  <View style={[styles.bulletDot, { backgroundColor: colors.gold }]} />
+                  <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                    {line}
+                  </Text>
+                </View>
+              ))
+            : null}
+          {showBn
+            ? item.detailsBn.map((line, i) => (
+                <View key={`bn-${i}`} style={styles.bulletRow}>
+                  <View style={[styles.bulletDot, { backgroundColor: colors.gold }]} />
+                  <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: Fonts.bangla }]}>
+                    {line}
+                  </Text>
+                </View>
+              ))
+            : null}
         </View>
 
         {item.dua ? (
@@ -98,7 +123,7 @@ export default function HajjUmrahScreen() {
             ]}>
             <View style={styles.duaTopRow}>
               <Text style={[styles.duaLabel, { color: colors.gold }]}>
-                {isBn ? item.dua.titleBn : item.dua.titleEn}
+                {preferBn ? item.dua.titleBn : item.dua.titleEn}
               </Text>
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 <Pressable
@@ -107,6 +132,7 @@ export default function HajjUmrahScreen() {
                       id: speechId,
                       text: item.dua!.arabic,
                       language: 'ar-SA',
+                      onStartCallback: stopOtherAudio,
                     })
                   }
                   style={[
@@ -215,7 +241,10 @@ export default function HajjUmrahScreen() {
             return (
               <Pressable
                 key={item.key}
-                onPress={() => setTab(item.key)}
+                onPress={() => {
+                  stopSpeaking().catch(() => {});
+                  setTab(item.key);
+                }}
                 style={[
                   styles.segBtn,
                   active && { backgroundColor: colors.primary },
@@ -249,7 +278,7 @@ export default function HajjUmrahScreen() {
                   ]}>
                   <View style={styles.duaTopRow}>
                     <Text style={[styles.cardTitle, { color: colors.text }]}>
-                      {isBn ? d.titleBn : d.titleEn}
+                      {preferBn ? d.titleBn : d.titleEn}
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       <Pressable
@@ -258,6 +287,7 @@ export default function HajjUmrahScreen() {
                             id: d.id,
                             text: d.arabic,
                             language: 'ar-SA',
+                            onStartCallback: stopOtherAudio,
                           })
                         }
                         style={[
@@ -309,15 +339,24 @@ export default function HajjUmrahScreen() {
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[styles.cardTitle, { color: colors.text }]}>
-                {isBn ? 'ইহরাম অবস্থায় নিষিদ্ধ কাজসমূহ' : 'Key Prohibitions During Ihram'}
+                {preferBn ? 'ইহরাম অবস্থায় নিষিদ্ধ কাজসমূহ' : 'Key Prohibitions During Ihram'}
               </Text>
               <View style={styles.bullets}>
                 {IHRAM_PROHIBITIONS.map((p, idx) => (
                   <View key={idx} style={styles.bulletRow}>
                     <Ionicons name="close-circle-outline" size={15} color="#E06C75" style={{ marginTop: 2 }} />
-                    <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: isBn ? Fonts.bangla : Fonts.regular }]}>
-                      {isBn ? p.bn : p.en}
-                    </Text>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      {showEn ? (
+                        <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                          {p.en}
+                        </Text>
+                      ) : null}
+                      {showBn ? (
+                        <Text style={[styles.bulletText, { color: colors.textSecondary, fontFamily: Fonts.bangla }]}>
+                          {p.bn}
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
                 ))}
               </View>

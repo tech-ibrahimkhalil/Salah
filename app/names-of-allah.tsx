@@ -17,6 +17,7 @@ import { useAudio } from '@/src/context/AudioContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { NAMES_OF_ALLAH } from '@/src/data/namesOfAllah';
+import { normalizeArabicForSearch } from '@/src/services/quranService';
 import {
   stopSpeaking,
   subscribeSpeech,
@@ -45,16 +46,19 @@ export default function NamesOfAllahScreen() {
   }, []);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
+    const q = trimmed.toLowerCase();
     if (!q) return NAMES_OF_ALLAH;
+    const normAr = normalizeArabicForSearch(trimmed);
+    const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
     return NAMES_OF_ALLAH.filter(
       (n) =>
         String(n.number).includes(q) ||
         n.transliteration.toLowerCase().includes(q) ||
-        n.transliterationBn.includes(q) ||
+        n.transliterationBn.includes(trimmed) ||
         n.meaningEn.toLowerCase().includes(q) ||
-        n.meaningBn.includes(q) ||
-        n.arabic.includes(q)
+        n.meaningBn.includes(trimmed) ||
+        (hasArabic ? normalizeArabicForSearch(n.arabic).includes(normAr) : n.arabic.includes(trimmed))
     );
   }, [query]);
 
@@ -185,6 +189,14 @@ export default function NamesOfAllahScreen() {
             </View>
           );
         }}
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="sparkles-outline" size={32} color={colors.textMuted} />
+            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+              {showBn && !showEn ? 'কোনো নাম পাওয়া যায়নি।' : 'No matching names found.'}
+            </Text>
+          </View>
+        }
       />
     </ScreenContainer>
   );
@@ -283,5 +295,14 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.bangla,
     fontSize: 12,
     lineHeight: 18,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    gap: 8,
+  },
+  emptyText: {
+    fontFamily: Fonts.medium,
+    fontSize: 13,
   },
 });

@@ -4,6 +4,14 @@ import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-nat
 
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
+import {
+  canScheduleNativeExactAlarms,
+  canUseNativeFullScreenIntent,
+  getNativeAdhanDiagnostics,
+  isNativeAdhanAvailable,
+  openNativeFullScreenIntentSettings,
+  type NativeAdhanDiagnostics,
+} from '@/src/services/nativeAdhanService';
 import { requestNotificationPermissions } from '@/src/services/notificationService';
 import {
   getPermissionSnapshot,
@@ -44,12 +52,29 @@ export function PermissionsCheckCard({ onStatusMessage }: PermissionsCheckCardPr
     platform: Platform.OS === 'android' ? 'android' : Platform.OS === 'ios' ? 'ios' : 'web',
   });
   const [checking, setChecking] = useState(false);
+  const [exactAlarmAllowed, setExactAlarmAllowed] = useState<boolean | null>(null);
+  const [fullScreenAllowed, setFullScreenAllowed] = useState<boolean | null>(null);
+  const [diagnostics, setDiagnostics] = useState<NativeAdhanDiagnostics | null>(null);
 
   const refresh = useCallback(async () => {
     setChecking(true);
     try {
       const next = await getPermissionSnapshot();
       setSnapshot(next);
+      if (Platform.OS === 'android' && isNativeAdhanAvailable()) {
+        const [exactOk, fullScreenOk, diag] = await Promise.all([
+          canScheduleNativeExactAlarms(),
+          canUseNativeFullScreenIntent(),
+          getNativeAdhanDiagnostics(),
+        ]);
+        setExactAlarmAllowed(exactOk);
+        setFullScreenAllowed(fullScreenOk);
+        setDiagnostics(diag);
+      } else {
+        setExactAlarmAllowed(null);
+        setFullScreenAllowed(null);
+        setDiagnostics(null);
+      }
     } finally {
       setChecking(false);
     }
@@ -106,6 +131,19 @@ export function PermissionsCheckCard({ onStatusMessage }: PermissionsCheckCardPr
       return;
     }
     await openExactAlarmSettings();
+  };
+
+  const handleFullScreenAlert = async () => {
+    if (isWeb) {
+      onStatusMessage?.(
+        'Lock-Screen Full Alert (Android 14+) lets Adhan wake the screen with a Stop button on Android.'
+      );
+      return;
+    }
+    const opened = await openNativeFullScreenIntentSettings();
+    if (!opened) {
+      await openAppSettings();
+    }
   };
 
   const handleBattery = async () => {
@@ -171,9 +209,29 @@ export function PermissionsCheckCard({ onStatusMessage }: PermissionsCheckCardPr
       key: 'sound_vibrate',
       icon: 'volume-high-outline',
       title: 'Adhan Sound & Vibration',
-      subtitle: 'Makkah/Madinah channels with vibrate enabled',
-      badge: 'Enabled',
-      badgeTone: 'ok',
+      subtitle: isWeb
+        ? 'Makkah/Madinah channels with vibrate enabled'
+        : !snapshot.notificationGranted
+        ? 'Allow notifications so Adhan sound & Stop controls appear'
+        : diagnostics
+        ? diagnostics.rawAudioFound
+          ? `Inbuilt Adhan audio ready (${diagnostics.rawResName}) • Alarm stream`
+          : 'Adhan audio resource missing — reinstall latest APK'
+        : 'Makkah/Madinah channels with vibrate enabled',
+      badge: isWeb
+        ? 'Native Only'
+        : !snapshot.notificationGranted || diagnostics?.rawAudioFound === false
+        ? 'Action Needed'
+        : diagnostics?.isTotalSilenceDnd
+        ? 'DND Total Silence'
+        : 'Ready',
+      badgeTone: isWeb
+        ? 'muted'
+        : !snapshot.notificationGranted ||
+          diagnostics?.rawAudioFound === false ||
+          diagnostics?.isTotalSilenceDnd
+        ? 'warn'
+        : 'ok',
       actionLabel: 'Channels',
       onPress: handleSoundVibrate,
     },
@@ -182,10 +240,42 @@ export function PermissionsCheckCard({ onStatusMessage }: PermissionsCheckCardPr
       icon: 'alarm-outline',
       title: 'Exact Adhan Alarms (Android 12+)',
       subtitle: 'Ensures Adhan rings at the exact minute',
-      badge: isWeb ? 'Android' : 'Recommended',
-      badgeTone: isWeb ? 'muted' : 'warn',
-      actionLabel: 'Allow',
+      badge: isWeb
+        ? 'Android'
+        : exactAlarmAllowed === true
+        ? 'Allowed'
+        : exactAlarmAllowed === false
+        ? 'Action Needed'
+        : 'Recommended',
+      badgeTone: isWeb
+        ? 'muted'
+        : exactAlarmAllowed === true
+        ? 'ok'
+        : 'warn',
+      actionLabel: exactAlarmAllowed === true ? 'Manage' : 'Allow',
       onPress: handleExactAlarm,
+    },
+    {
+      key: 'full_screen_alert',
+      icon: 'phone-portrait-outline',
+      title: 'Lock-Screen Full Alert (Android 14+)',
+      subtitle: 'Shows full-screen Adhan & Stop button on lock screen',
+      badge: isWeb
+        ? 'Android'
+        : fullScreenAllowed === true
+        ? 'Allowed'
+        : fullScreenAllowed === false
+        ? 'Action Needed'
+        : 'Check',
+      badgeTone: isWeb
+        ? 'muted'
+        : fullScreenAllowed === true
+        ? 'ok'
+        : fullScreenAllowed === false
+        ? 'warn'
+        : 'muted',
+      actionLabel: fullScreenAllowed === true ? 'Manage' : 'Allow',
+      onPress: handleFullScreenAlert,
     },
     {
       key: 'battery',
@@ -328,6 +418,22 @@ export function PermissionsCheckCard({ onStatusMessage }: PermissionsCheckCardPr
           </View>
         );
       })}
+
+      {Platform.OS === 'android' && diagnostics ? (
+        <View
+          style={[
+            styles.diagFooter,
+            { borderTopColor: colors.borderSubtle, backgroundColor: colors.surfaceElevated },
+          ]}>
+          <Text style={[styles.diagText, { color: colors.textMuted }]} numberOfLines={2}>
+            {`Native check: Audio ${diagnostics.rawAudioFound ? 'OK' : 'Missing'} • Exact ${
+              diagnostics.exactAlarmsAllowed ? 'OK' : 'Off'
+            } • Lock-Screen ${diagnostics.fullScreenIntentAllowed ? 'OK' : 'Off'}${
+              diagnostics.lastTriggerLog ? ` • Last: ${diagnostics.lastTriggerLog}` : ''
+            }`}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -421,5 +527,15 @@ const styles = StyleSheet.create({
   actionPillText: {
     fontFamily: Fonts.semiBold,
     fontSize: 11,
+  },
+  diagFooter: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  diagText: {
+    fontFamily: Fonts.medium,
+    fontSize: 10,
+    lineHeight: 14,
   },
 });

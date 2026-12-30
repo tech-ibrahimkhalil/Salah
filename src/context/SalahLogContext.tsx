@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { FARD_PRAYERS, FARD_RAKATS } from '@/src/services/prayerService';
 import { formatDateKey } from '@/src/services/salahStatsService';
@@ -28,6 +29,7 @@ export interface PendingQazaItem {
 interface SalahLogContextValue {
   logs: Record<string, DailySalahLog>;
   hydrated: boolean;
+  reloadLogsFromStorage: () => Promise<void>;
   getDayLog: (dateKey: string) => DailySalahLog;
   getEntry: (dateKey: string, prayer: FardPrayerName) => PrayerLogEntry | undefined;
   setPrayerLog: (
@@ -54,20 +56,38 @@ const SalahLogContext = createContext<SalahLogContextValue | null>(null);
 export function SalahLogProvider({ children }: { children: React.ReactNode }) {
   const [logs, setLogs] = useState<Record<string, DailySalahLog>>({});
   const [hydrated, setHydrated] = useState(false);
+  const [todayKey, setTodayKey] = useState(() => formatDateKey(new Date()));
 
   useEffect(() => {
-    AsyncStorage.getItem(LOGS_STORAGE_KEY)
-      .then((raw) => {
-        if (raw) {
-          const parsed = JSON.parse(raw) as Record<string, DailySalahLog>;
-          if (parsed && typeof parsed === 'object') {
-            setLogs(parsed);
-          }
-        }
-      })
-      .catch(() => {})
-      .finally(() => setHydrated(true));
+    const syncDay = () => {
+      const next = formatDateKey(new Date());
+      setTodayKey((prev) => (prev === next ? prev : next));
+    };
+    const intervalId = setInterval(syncDay, 30_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncDay();
+    });
+    return () => {
+      clearInterval(intervalId);
+      sub.remove();
+    };
   }, []);
+
+  const reloadLogsFromStorage = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(LOGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setLogs(parsed as Record<string, DailySalahLog>);
+        }
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    reloadLogsFromStorage().finally(() => setHydrated(true));
+  }, [reloadLogsFromStorage]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -175,8 +195,7 @@ export function SalahLogProvider({ children }: { children: React.ReactNode }) {
   }, [logs]);
 
   const todaySummary = useMemo(() => {
-    const dateKey = formatDateKey(new Date());
-    const dayLog = logs[dateKey] ?? {};
+    const dayLog = logs[todayKey] ?? {};
     let prayed = 0;
     let qaza = 0;
     let missed = 0;
@@ -195,19 +214,20 @@ export function SalahLogProvider({ children }: { children: React.ReactNode }) {
       }
     }
     return {
-      dateKey,
+      dateKey: todayKey,
       prayed,
       qaza,
       missed,
       completed: prayed + qaza,
       totalRakats,
     };
-  }, [logs]);
+  }, [logs, todayKey]);
 
   const value = useMemo<SalahLogContextValue>(
     () => ({
       logs,
       hydrated,
+      reloadLogsFromStorage,
       getDayLog,
       getEntry,
       setPrayerLog,
@@ -219,6 +239,7 @@ export function SalahLogProvider({ children }: { children: React.ReactNode }) {
     [
       logs,
       hydrated,
+      reloadLogsFromStorage,
       getDayLog,
       getEntry,
       setPrayerLog,

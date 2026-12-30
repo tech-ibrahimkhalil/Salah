@@ -1,9 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -19,22 +22,25 @@ import { AdhanAdjustModal } from '@/src/components/AdhanAdjustModal';
 import { DeveloperCard } from '@/src/components/DeveloperCard';
 import { LocationPickerModal } from '@/src/components/LocationPickerModal';
 import { PermissionsCheckCard } from '@/src/components/PermissionsCheckCard';
+import { reloadRamadanFromStorage } from '@/src/components/RamadanPanel';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { APP_VERSION, GITHUB_OWNER, GITHUB_REPO } from '@/src/config/appConfig';
 import { useAudio } from '@/src/context/AudioContext';
+import { useSalahLog } from '@/src/context/SalahLogContext';
 import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { useUpdate } from '@/src/context/UpdateContext';
 import { MUEZZINS, RECITERS } from '@/src/data/audioCatalog';
 import { scheduleTestAdhanNotification } from '@/src/services/notificationService';
 import {
+  canUseNativeFullScreenIntent,
   hasNativeDndPolicyAccess,
   isNativeAdhanAvailable,
   isNativeAdhanPlaying,
   openNativeDndPolicySettings,
 } from '@/src/services/nativeAdhanService';
 import { CALCULATION_METHODS, FARD_PRAYERS, PRAYER_META } from '@/src/services/prayerService';
-import { clearSurahCache, getCachedSurahCount } from '@/src/services/quranService';
+import { getCachedSurahCount } from '@/src/services/quranService';
 import { exportUserDataBackup, importUserDataBackup } from '@/src/services/updateService';
 import { useAppStrings } from '@/src/i18n/translations';
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
@@ -49,7 +55,9 @@ import type {
 } from '@/src/types';
 
 export default function SettingsScreen() {
-  const { colors, themeMode, setThemeMode } = useAppTheme();
+  const { colors, themeMode, setThemeMode, reloadThemeFromStorage } = useAppTheme();
+  const isFocused = useIsFocused();
+  const { reloadLogsFromStorage } = useSalahLog();
   const { t } = useAppStrings();
   const {
     settings,
@@ -73,6 +81,7 @@ export default function SettingsScreen() {
     setPrayerAutoSilentEnabled,
     setPrayerAutoSilentDelayMin,
     setPrayerAutoSilentDurationMin,
+    reloadSettingsFromStorage,
   } = useSettings();
   const { previewMuezzinId, adhanPlaying, togglePreviewMuezzin, stopAdhan } = useAudio();
   const { updateInfo, checkStatus, statusMessage: updateStatusMsg, checkNow, openUpdateModal } =
@@ -87,9 +96,21 @@ export default function SettingsScreen() {
   const [cachedSurahs, setCachedSurahs] = useState(0);
   const [nativeAdhanActive, setNativeAdhanActive] = useState(false);
   const [dndAllowed, setDndAllowed] = useState<boolean | null>(null);
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (Platform.OS !== 'android' || !isNativeAdhanAvailable()) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => {
+      sub.remove();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isNativeAdhanAvailable() || !isFocused || !appActive) return;
     const poll = () => {
       isNativeAdhanPlaying().then(setNativeAdhanActive).catch(() => {});
       hasNativeDndPolicyAccess().then(setDndAllowed).catch(() => {});
@@ -97,7 +118,7 @@ export default function SettingsScreen() {
     poll();
     const id = setInterval(poll, 2000);
     return () => clearInterval(id);
-  }, []);
+  }, [isFocused, appActive]);
 
   const handlePasteRestore = async () => {
     try {
@@ -109,8 +130,14 @@ export default function SettingsScreen() {
   const handleRestoreBackup = async () => {
     try {
       const res = await importUserDataBackup(restoreText);
-      setRestoreMsg(`Restored ${res.restoredKeys} data section(s). Restart app to apply everywhere.`);
-      flashStatus(`Backup restored (${res.restoredKeys} sections).`);
+      await Promise.all([
+        reloadSettingsFromStorage(),
+        reloadLogsFromStorage(),
+        reloadThemeFromStorage(),
+        reloadRamadanFromStorage(),
+      ]);
+      setRestoreMsg(`Restored ${res.restoredKeys} data section(s) and applied immediately!`);
+      flashStatus(`Backup restored & applied (${res.restoredKeys} sections).`);
     } catch (err) {
       setRestoreMsg(err instanceof Error ? err.message : 'Restore failed.');
     }
@@ -126,9 +153,12 @@ export default function SettingsScreen() {
     }
   };
 
-  const customAdjustedCount = FARD_PRAYERS.filter(
-    (p) => settings.prayerAdjustments[p]?.mode !== 'auto'
-  ).length;
+  const customAdjustedCount = FARD_PRAYERS.filter((p) => {
+    const adj = settings.prayerAdjustments[p];
+    if (!adj || adj.mode === 'auto') return false;
+    if (adj.mode === 'offset' && adj.offsetMinutes === 0) return false;
+    return true;
+  }).length;
 
   useEffect(() => {
     getCachedSurahCount().then(setCachedSurahs).catch(() => {});
@@ -136,7 +166,11 @@ export default function SettingsScreen() {
 
   const flashStatus = (msg: string) => {
     setStatusMessage(msg);
-    setTimeout(() => setStatusMessage((prev) => (prev === msg ? null : prev)), 4000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setStatusMessage((prev) => (prev === msg ? null : prev)),
+      4000
+    );
   };
 
   const handleTestNotification = async () => {
@@ -149,18 +183,19 @@ export default function SettingsScreen() {
       overrideSilent: settings.adhanOverrideSilent ?? true,
     });
     if (res.ok && res.mode === 'native_alarm') {
-      flashStatus('Loud Adhan alarm scheduled in 5s! Lock your screen now to test full alarm playback.');
+      const fullScreenOk = await canUseNativeFullScreenIntent();
+      if (fullScreenOk === false) {
+        flashStatus(
+          'Loud Adhan scheduled in 5s! Allow "Lock-Screen Full Alert" in Permissions below so it wakes your lock screen on Android 14+.'
+        );
+      } else {
+        flashStatus('Loud Adhan alarm scheduled in 5s! Lock your screen now to test full alarm playback.');
+      }
     } else if (res.ok) {
       flashStatus('Test Adhan notification scheduled! It will arrive in 5 seconds.');
     } else {
       flashStatus('Please allow notifications & exact alarms in device settings to test Adhan.');
     }
-  };
-
-  const handleClearCache = async () => {
-    const removed = await clearSurahCache();
-    setCachedSurahs(0);
-    flashStatus(`Cleared ${removed} cached Surah${removed === 1 ? '' : 's'}.`);
   };
 
   return (
@@ -320,19 +355,6 @@ export default function SettingsScreen() {
             </View>
           </View>
         </View>
-
-        {statusMessage ? (
-          <View
-            style={[
-              styles.toast,
-              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-            ]}>
-            <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
-            <Text style={[styles.toastText, { color: colors.text }]}>
-              {statusMessage}
-            </Text>
-          </View>
-        ) : null}
 
         {/* Muezzin Adhan Studio */}
         <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
@@ -1131,20 +1153,22 @@ export default function SettingsScreen() {
             </View>
           </View>
 
-          <Pressable onPress={handleClearCache} style={styles.row}>
+          <View style={styles.row}>
             <View style={styles.rowLeft}>
-              <Ionicons name="folder-open-outline" size={20} color={colors.textSecondary} />
+              <Ionicons name="checkmark-circle-outline" size={20} color={colors.primary} />
               <View>
                 <Text style={[styles.rowTitle, { color: colors.text }]}>
-                  Clear Offline Surah Cache
+                  Offline Quran Library
                 </Text>
                 <Text style={[styles.rowSub, { color: colors.textMuted }]}>
-                  {cachedSurahs} Surah{cachedSurahs === 1 ? '' : 's'} currently cached for offline reading
+                  All {cachedSurahs} Surahs & Hafezi 15L are inbuilt offline
                 </Text>
               </View>
             </View>
-            <Ionicons name="trash-outline" size={18} color={colors.danger} />
-          </Pressable>
+            <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: colors.primary }}>
+              Ready
+            </Text>
+          </View>
         </View>
 
         {/* App Updates & Data Backup */}
@@ -1329,18 +1353,50 @@ export default function SettingsScreen() {
         onClose={() => setAdjustOpen(false)}
       />
 
+      {statusMessage ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.toast,
+            {
+              position: 'absolute',
+              left: Spacing.lg,
+              right: Spacing.lg,
+              bottom: 16,
+              backgroundColor: colors.surface,
+              borderColor: colors.primary,
+              shadowColor: '#000',
+              shadowOpacity: 0.18,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 3 },
+              elevation: 8,
+            },
+          ]}>
+          <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+          <Text style={[styles.toastText, { color: colors.text }]}>
+            {statusMessage}
+          </Text>
+        </View>
+      ) : null}
+
       {/* Restore Backup Modal */}
       <Modal
         visible={restoreOpen}
         transparent
         animationType="fade"
         onRequestClose={() => setRestoreOpen(false)}>
-        <View style={styles.restoreBackdrop}>
-          <View
-            style={[
-              styles.restoreSheet,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.restoreBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View
+              style={[
+                styles.restoreSheet,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
             <View style={styles.restoreHeader}>
               <Text style={[styles.rowTitle, { color: colors.text, fontSize: 16 }]}>
                 Restore Backup Data
@@ -1392,8 +1448,9 @@ export default function SettingsScreen() {
                 <Text style={styles.actionBtnText}>Restore Now</Text>
               </Pressable>
             </View>
-          </View>
-        </View>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
     </ScreenContainer>
   );

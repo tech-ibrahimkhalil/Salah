@@ -2,10 +2,12 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
-import { useLocalSearchParams } from 'expo-router';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { Accelerometer, Magnetometer } from 'expo-sensors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -45,8 +47,17 @@ import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 type ToolTab = 'qibla' | 'tasbih' | 'calendar';
 
 function QiblaPanel() {
+  const isFocused = useIsFocused();
   const { colors } = useAppTheme();
   const { settings } = useSettings();
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
 
   const qiblaBearing = useMemo(() => getQiblaBearing(settings.location), [settings.location]);
   const distanceKm = useMemo(() => getDistanceToKaabaKm(settings.location), [settings.location]);
@@ -60,8 +71,8 @@ function QiblaPanel() {
   const wasAlignedRef = useRef(false);
 
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      setSensorAvailable(false);
+    if (Platform.OS === 'web' || !isFocused || !appActive) {
+      if (Platform.OS === 'web') setSensorAvailable(false);
       return;
     }
 
@@ -163,7 +174,13 @@ function QiblaPanel() {
             if (cancelled) return;
             const raw = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
             if (Number.isFinite(raw) && raw >= 0 && (h.accuracy > 0 || raw > 0)) {
-              watchHeadingLiveRef.current = true;
+              if (!watchHeadingLiveRef.current) {
+                watchHeadingLiveRef.current = true;
+                magSub?.remove();
+                magSub = null;
+                accelSub?.remove();
+                accelSub = null;
+              }
               setSensorAvailable(true);
               applyHeading(raw);
             }
@@ -186,7 +203,7 @@ function QiblaPanel() {
       magSub?.remove();
       accelSub?.remove();
     };
-  }, [retryTick]);
+  }, [retryTick, isFocused, appActive]);
 
   // Shortest angular delta to Qibla in [-180, 180]
   const delta = useMemo(() => {
@@ -490,7 +507,15 @@ function QiblaPanel() {
                 />
 
                 {/* Isometric 3D Kaaba Cube at Needle Tip (counter-rotated to always stay upright) */}
-                <G x={cx} y={cy - faceR + 13} rotation={heading - qiblaBearing}>
+                <G
+                  transform={
+                    Platform.OS === 'web'
+                      ? `translate(${cx} ${cy - faceR + 13}) rotate(${heading - qiblaBearing})`
+                      : undefined
+                  }
+                  x={Platform.OS === 'web' ? undefined : cx}
+                  y={Platform.OS === 'web' ? undefined : cy - faceR + 13}
+                  rotation={Platform.OS === 'web' ? undefined : heading - qiblaBearing}>
                   {/* Drop shadow behind Kaaba */}
                   <Ellipse cx={1} cy={8} rx={10} ry={4.5} fill="rgba(0,0,0,0.48)" />
                   {/* Top roof diamond */}
@@ -678,12 +703,35 @@ function TasbihPanel() {
     }
   };
 
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+
   const handleResetCount = () => {
     updateTasbih({ count: 0 });
   };
 
   const handleResetAll = () => {
-    updateTasbih({ count: 0, rounds: 0, total: 0 });
+    if (Platform.OS === 'web') {
+      if (!confirmResetAll) {
+        setConfirmResetAll(true);
+        setTimeout(() => setConfirmResetAll(false), 3500);
+        return;
+      }
+      setConfirmResetAll(false);
+      updateTasbih({ count: 0, rounds: 0, total: 0 });
+      return;
+    }
+    Alert.alert(
+      'Reset All Tasbih?',
+      'This will reset your current count, completed rounds, and total Dhikr to 0.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset All',
+          style: 'destructive',
+          onPress: () => updateTasbih({ count: 0, rounds: 0, total: 0 }),
+        },
+      ]
+    );
   };
 
   const ringSize = 276;
@@ -1012,7 +1060,7 @@ function TasbihPanel() {
             ]}>
             <Ionicons name="trash-outline" size={15} color="#042C22" />
             <Text style={[styles.resetBtnText, { color: '#042C22' }]}>
-              Reset All
+              {confirmResetAll ? 'Tap Again' : 'Reset All'}
             </Text>
           </Pressable>
         </View>

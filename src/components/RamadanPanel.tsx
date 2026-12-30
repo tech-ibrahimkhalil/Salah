@@ -2,8 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useIsFocused } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
+  AppState,
   Platform,
   Pressable,
   StyleSheet,
@@ -28,8 +31,23 @@ import {
 import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 
 const STORAGE_KEY = '@noor_salah_ramadan_v1';
-
 type FastStatus = 'unmarked' | 'fasted' | 'qaza';
+const ramadanListeners = new Set<(next: Record<number, FastStatus>) => void>();
+
+function notifyRamadanListeners(next: Record<number, FastStatus>) {
+  ramadanListeners.forEach((fn) => fn(next));
+}
+
+export async function reloadRamadanFromStorage(): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      notifyRamadanListeners(parsed as Record<number, FastStatus>);
+    }
+  } catch {}
+}
 
 const FASTING_DUAS = [
   {
@@ -76,31 +94,50 @@ export function RamadanPanel({
   onHideFromHome,
 }: RamadanPanelProps = {}) {
   const { colors } = useAppTheme();
+  const isFocused = useIsFocused();
   const { settings } = useSettings();
   const { stopAdhan, isPlaying, togglePlayPause } = useAudio();
 
   const [days, setDays] = useState<Record<number, FastStatus>>({});
   const [now, setNow] = useState(() => new Date());
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const lang = settings.translationLanguage;
   const showEn = lang === 'en' || lang === 'both';
   const showBn = lang === 'bn' || lang === 'both';
 
   useEffect(() => {
+    const sync = (next: Record<number, FastStatus>) => setDays(next);
+    ramadanListeners.add(sync);
     AsyncStorage.getItem(STORAGE_KEY)
       .then((raw) => {
-        if (raw) {
-          setDays(JSON.parse(raw) as Record<number, FastStatus>);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setDays(parsed as Record<number, FastStatus>);
         }
       })
       .catch(() => {});
+    return () => {
+      ramadanListeners.delete(sync);
+    };
   }, []);
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!isFocused || !appActive) return;
+    setNow(new Date());
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [isFocused, appActive]);
 
   useEffect(() => {
     const unsub = subscribeSpeech(setActiveSpeechId);
@@ -111,7 +148,7 @@ export function RamadanPanel({
   }, []);
 
   const persistDays = (next: Record<number, FastStatus>) => {
-    setDays(next);
+    notifyRamadanListeners(next);
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
   };
 
@@ -126,7 +163,24 @@ export function RamadanPanel({
   };
 
   const handleReset = () => {
-    persistDays({});
+    if (Platform.OS === 'web') {
+      if (!confirmReset) {
+        setConfirmReset(true);
+        setTimeout(() => setConfirmReset(false), 3500);
+        return;
+      }
+      setConfirmReset(false);
+      persistDays({});
+      return;
+    }
+    Alert.alert(
+      'Reset Ramadan Log?',
+      'This will clear all 30 fasting days.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Reset', style: 'destructive', onPress: () => persistDays({}) },
+      ]
+    );
   };
 
   const schedule = useMemo(() => {
@@ -262,7 +316,7 @@ export function RamadanPanel({
             onPress={handleReset}
             style={[styles.resetPill, { backgroundColor: colors.surfaceElevated }]}>
             <Text style={[styles.resetText, { color: colors.textSecondary }]}>
-              Reset
+              {confirmReset ? 'Tap Again' : 'Reset'}
             </Text>
           </Pressable>
         </View>

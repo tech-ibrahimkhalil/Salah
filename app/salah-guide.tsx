@@ -158,7 +158,10 @@ export default function SalahGuideScreen() {
             return (
               <Pressable
                 key={tab.key}
-                onPress={() => setActiveSection(tab.key)}
+                onPress={() => {
+                  stopSpeaking().catch(() => {});
+                  setActiveSection(tab.key);
+                }}
                 style={[
                   styles.secTab,
                   active && { backgroundColor: colors.primary },
@@ -266,16 +269,24 @@ export default function SalahGuideScreen() {
                 <Text style={[styles.cardTitle, { color: colors.gold, marginBottom: 6 }]}>
                   {showBn && !showEn ? purity.fardTitleBn : purity.fardTitleEn}
                 </Text>
-                {(showBn && !showEn ? purity.fardItemsBn : purity.fardItemsEn).map((line, i) => (
-                  <Text
-                    key={i}
-                    style={[
-                      showBn && !showEn ? styles.bodyBn : styles.bodyEn,
-                      { color: colors.text, marginBottom: 4 },
-                    ]}>
-                    {i + 1}. {line}
-                  </Text>
-                ))}
+                {showEn
+                  ? purity.fardItemsEn.map((line, i) => (
+                      <Text
+                        key={`en-${i}`}
+                        style={[styles.bodyEn, { color: colors.text, marginBottom: 4 }]}>
+                        {i + 1}. {line}
+                      </Text>
+                    ))
+                  : null}
+                {showBn
+                  ? purity.fardItemsBn.map((line, i) => (
+                      <Text
+                        key={`bn-${i}`}
+                        style={[styles.bodyBn, { color: lang === 'both' ? colors.textSecondary : colors.text, marginBottom: 4 }]}>
+                        {i + 1}. {line}
+                      </Text>
+                    ))
+                  : null}
               </View>
 
               {/* Step-by-Step Cards */}
@@ -370,16 +381,24 @@ export default function SalahGuideScreen() {
                   <Text style={[styles.cardTitle, { color: colors.danger, marginBottom: 6 }]}>
                     {showBn && !showEn ? purity.extraTitleBn : purity.extraTitleEn}
                   </Text>
-                  {(showBn && !showEn ? purity.extraItemsBn : purity.extraItemsEn).map((line, i) => (
-                    <Text
-                      key={i}
-                      style={[
-                        showBn && !showEn ? styles.bodyBn : styles.bodyEn,
-                        { color: colors.textSecondary, marginBottom: 4 },
-                      ]}>
-                      • {line}
-                    </Text>
-                  ))}
+                  {showEn
+                    ? purity.extraItemsEn.map((line, i) => (
+                        <Text
+                          key={`en-${i}`}
+                          style={[styles.bodyEn, { color: colors.textSecondary, marginBottom: 4 }]}>
+                          • {line}
+                        </Text>
+                      ))
+                    : null}
+                  {showBn
+                    ? purity.extraItemsBn.map((line, i) => (
+                        <Text
+                          key={`bn-${i}`}
+                          style={[styles.bodyBn, { color: lang === 'both' ? colors.textMuted : colors.textSecondary, marginBottom: 4 }]}>
+                          • {line}
+                        </Text>
+                      ))
+                    : null}
                 </View>
               ) : null}
             </View>
@@ -446,7 +465,9 @@ export default function SalahGuideScreen() {
 
                 <View style={styles.badgesGrid}>
                   <View style={[styles.miniStat, { backgroundColor: colors.surfaceElevated }]}>
-                    <Text style={[styles.miniLbl, { color: colors.textMuted }]}>Before</Text>
+                    <Text style={[styles.miniLbl, { color: colors.textMuted }]}>
+                      {showBn && !showEn ? 'আগে' : lang === 'both' ? 'Before (আগে)' : 'Before'}
+                    </Text>
                     <Text style={[styles.miniVal, { color: colors.text }]}>{row.sunnatBefore}</Text>
                   </View>
                   <View style={[styles.miniStat, { backgroundColor: colors.primarySoft, borderColor: colors.primary, borderWidth: 1 }]}>
@@ -600,16 +621,22 @@ export default function SalahGuideScreen() {
               <Text style={[styles.itemTitleEn, { color: colors.gold }]}>
                 {showBn && !showEn ? 'নামাজের ৬ শর্ত:' : '6 Essential Conditions:'}
               </Text>
-              {(showEn ? PRE_SALAH_RULES.conditionsEn : PRE_SALAH_RULES.conditionsBn).map((c, i) => (
-                <Text
-                  key={i}
-                  style={[
-                    showEn ? styles.bodyEn : styles.bodyBn,
-                    { color: colors.textSecondary },
-                  ]}>
-                  • {c}
-                </Text>
-              ))}
+              {showEn
+                ? PRE_SALAH_RULES.conditionsEn.map((c, i) => (
+                    <Text key={`cen-${i}`} style={[styles.bodyEn, { color: colors.textSecondary }]}>
+                      • {c}
+                    </Text>
+                  ))
+                : null}
+              {showBn
+                ? PRE_SALAH_RULES.conditionsBn.map((c, i) => (
+                    <Text
+                      key={`cbn-${i}`}
+                      style={[styles.bodyBn, { color: lang === 'both' ? colors.textMuted : colors.textSecondary }]}>
+                      • {c}
+                    </Text>
+                  ))
+                : null}
             </View>
 
             {/* Rakat-by-Rakat Interactive Selector */}
@@ -1099,17 +1126,29 @@ export default function SalahGuideScreen() {
                                 size={13}
                                 color="#FAF6EE"
                               />
-                              <Text style={styles.listenBtnText}>Audio</Text>
+                              <Text style={styles.listenBtnText}>
+                                {activeSpeechId === `sp-${sp.id}-${idx}` ? 'Stop' : 'Audio'}
+                              </Text>
                             </Pressable>
                           </View>
                           <Text style={[styles.arabicBlock, { color: colors.primary }]}>
                             {ed.arabic}
                           </Text>
                           {showEn ? (
-                            <Text style={[styles.bodyEn, { color: colors.text }]}>{ed.translationEn}</Text>
+                            <>
+                              <Text style={[styles.translitEn, { color: colors.textSecondary }]}>
+                                {ed.transliterationEn}
+                              </Text>
+                              <Text style={[styles.bodyEn, { color: colors.text }]}>{ed.translationEn}</Text>
+                            </>
                           ) : null}
                           {showBn ? (
-                            <Text style={[styles.bodyBn, { color: colors.text }]}>{ed.translationBn}</Text>
+                            <>
+                              <Text style={[styles.translitBn, { color: colors.textSecondary }]}>
+                                {ed.transliterationBn}
+                              </Text>
+                              <Text style={[styles.bodyBn, { color: colors.text }]}>{ed.translationBn}</Text>
+                            </>
                           ) : null}
                         </View>
                       ))}
@@ -1228,14 +1267,24 @@ export default function SalahGuideScreen() {
                         {stage.dua.arabic}
                       </Text>
                       {showEn ? (
-                        <Text style={[styles.bodyEn, { color: colors.text }]}>
-                          {stage.dua.translationEn}
-                        </Text>
+                        <>
+                          <Text style={[styles.translitEn, { color: colors.textSecondary }]}>
+                            {stage.dua.transliterationEn}
+                          </Text>
+                          <Text style={[styles.bodyEn, { color: colors.text }]}>
+                            {stage.dua.translationEn}
+                          </Text>
+                        </>
                       ) : null}
                       {showBn ? (
-                        <Text style={[styles.bodyBn, { color: colors.text }]}>
-                          {stage.dua.translationBn}
-                        </Text>
+                        <>
+                          <Text style={[styles.translitBn, { color: colors.textSecondary }]}>
+                            {stage.dua.transliterationBn}
+                          </Text>
+                          <Text style={[styles.bodyBn, { color: colors.text }]}>
+                            {stage.dua.translationBn}
+                          </Text>
+                        </>
                       ) : null}
                       <Text style={[styles.refMini, { color: colors.textMuted }]}>
                         Source: {stage.dua.reference}

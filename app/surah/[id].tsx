@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -37,6 +38,7 @@ import { Fonts, Radii, Spacing } from '@/src/theme/colors';
 import { getReadingPalette } from '@/src/theme/readingThemes';
 import { useAppStrings } from '@/src/i18n/translations';
 import {
+  stripLeadingBismillah,
   TAJWEED_COLORS,
   tokenizeTajweed,
   transliterateArabic,
@@ -114,6 +116,16 @@ export default function SurahReaderScreen() {
   const [noteDraft, setNoteDraft] = useState('');
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
   const didInitialScrollRef = useRef(false);
+  const reciterRef = useRef(settings.defaultReciter);
+  reciterRef.current = settings.defaultReciter;
+  const scrollRetryCountRef = useRef(0);
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+    };
+  }, []);
 
   const showTajweed = Boolean(settings.showTajweedColors);
   const showTranslit = Boolean(settings.showTransliteration);
@@ -121,6 +133,25 @@ export default function SurahReaderScreen() {
     settings.readingTheme === 'amoled' ||
     (settings.readingTheme !== 'sepia' && isDark);
   const tajweedPalette = isReaderDark ? TAJWEED_COLORS.dark : TAJWEED_COLORS.light;
+  // Reading-theme-safe surface tokens so Light+AMOLED & Dark+Sepia always keep high contrast
+  const readerPillBg =
+    settings.readingTheme === 'amoled'
+      ? '#161616'
+      : settings.readingTheme === 'sepia'
+      ? '#EBE0C6'
+      : colors.surfaceElevated;
+  const readerGoldSoftBg =
+    settings.readingTheme === 'amoled'
+      ? '#211C0D'
+      : settings.readingTheme === 'sepia'
+      ? '#EEDFB7'
+      : colors.goldSoft;
+  const readerPrimarySoftBg =
+    settings.readingTheme === 'amoled'
+      ? '#0A251D'
+      : settings.readingTheme === 'sepia'
+      ? '#DCE7DF'
+      : colors.primarySoft;
 
   useEffect(() => {
     setAudioOfflineStatus(isSurahAudioOffline(settings.defaultReciter, surahNumber));
@@ -137,11 +168,14 @@ export default function SurahReaderScreen() {
 
   const handleSaveAudio = async () => {
     if (Platform.OS === 'web' || downloadingAudio || audioOfflineStatus !== 'online') return;
+    const targetReciter = settings.defaultReciter;
     setDownloadingAudio(true);
     try {
-      const ok = await downloadSurahAudio(settings.defaultReciter, surahNumber);
-      if (ok) {
-        setAudioOfflineStatus('downloaded');
+      const ok = await downloadSurahAudio(targetReciter, surahNumber);
+      if (reciterRef.current === targetReciter) {
+        if (ok) {
+          setAudioOfflineStatus('downloaded');
+        }
       }
     } finally {
       setDownloadingAudio(false);
@@ -157,10 +191,16 @@ export default function SurahReaderScreen() {
       const result = await fetchSurahDetail(surahNumber);
       setSurah(result.surah);
       setSource(result.source);
+      const targetAyah =
+        initialAyahTarget &&
+        initialAyahTarget >= 1 &&
+        initialAyahTarget <= result.surah.numberOfAyahs
+          ? initialAyahTarget
+          : 1;
       setLastRead({
         surahNumber: result.surah.number,
         surahName: result.surah.englishName,
-        ayahNumber: 1,
+        ayahNumber: targetAyah,
         updatedAt: Date.now(),
       });
     } catch {
@@ -168,7 +208,7 @@ export default function SurahReaderScreen() {
     } finally {
       setLoading(false);
     }
-  }, [surahNumber, setLastRead]);
+  }, [surahNumber, initialAyahTarget, setLastRead]);
 
   useEffect(() => {
     didInitialScrollRef.current = false;
@@ -295,7 +335,11 @@ export default function SurahReaderScreen() {
         ]}>
         <Pressable
           onPress={() => {
-            if (quranTrack?.surahNumber === surahNumber && quranTrack.mode === 'surah') {
+            if (
+              quranTrack?.surahNumber === surahNumber &&
+              quranTrack.mode === 'surah' &&
+              quranTrack.reciterId === settings.defaultReciter
+            ) {
               togglePlayPause();
             } else {
               playSurah(surahNumber, settings.defaultReciter);
@@ -324,11 +368,11 @@ export default function SurahReaderScreen() {
           style={[
             styles.toolPillBtn,
             {
-              backgroundColor: colors.goldSoft,
-              borderColor: showReciters ? colors.gold : colors.goldBorder,
+              backgroundColor: readerGoldSoftBg,
+              borderColor: showReciters ? palette.goldColor : palette.cardBorder,
             },
           ]}>
-          <Ionicons name="mic-outline" size={12} color={colors.gold} />
+          <Ionicons name="mic-outline" size={12} color={palette.goldColor} />
           <Text style={[styles.toolPillText, { color: palette.textPrimary }]}>Qari</Text>
         </Pressable>
 
@@ -339,8 +383,8 @@ export default function SurahReaderScreen() {
           style={[
             styles.toolPillBtn,
             {
-              backgroundColor: repeatCount !== 1 ? colors.primarySoft : colors.surfaceElevated,
-              borderColor: repeatCount !== 1 ? colors.primary : colors.border,
+              backgroundColor: repeatCount !== 1 ? readerPrimarySoftBg : readerPillBg,
+              borderColor: repeatCount !== 1 ? colors.primary : palette.cardBorder,
             },
           ]}>
           <Ionicons
@@ -364,7 +408,7 @@ export default function SurahReaderScreen() {
             }
             style={[
               styles.toolPillBtn,
-              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+              { backgroundColor: readerPrimarySoftBg, borderColor: colors.primary },
             ]}>
             <Ionicons name="checkmark-circle" size={12} color={colors.primary} />
             <Text style={[styles.toolPillText, { color: colors.primary }]}>
@@ -383,15 +427,15 @@ export default function SurahReaderScreen() {
             }
             style={[
               styles.toolPillBtn,
-              { backgroundColor: colors.surfaceElevated, borderColor: colors.goldBorder },
+              { backgroundColor: readerPillBg, borderColor: palette.cardBorder },
             ]}>
             {downloadingAudio ? (
-              <ActivityIndicator size="small" color={colors.gold} />
+              <ActivityIndicator size="small" color={palette.goldColor} />
             ) : (
               <Ionicons
                 name={Platform.OS === 'web' ? 'cloud-outline' : 'cloud-download-outline'}
                 size={12}
-                color={colors.gold}
+                color={palette.goldColor}
               />
             )}
           </Pressable>
@@ -415,8 +459,8 @@ export default function SurahReaderScreen() {
           style={[
             styles.utilPill,
             {
-              backgroundColor: showTajweed ? colors.primarySoft : colors.surfaceElevated,
-              borderColor: showTajweed ? colors.primary : colors.border,
+              backgroundColor: showTajweed ? readerPrimarySoftBg : readerPillBg,
+              borderColor: showTajweed ? colors.primary : palette.cardBorder,
             },
           ]}>
           <Ionicons
@@ -440,8 +484,8 @@ export default function SurahReaderScreen() {
           style={[
             styles.utilPill,
             {
-              backgroundColor: showTranslit ? colors.goldSoft : colors.surfaceElevated,
-              borderColor: showTranslit ? colors.gold : colors.border,
+              backgroundColor: showTranslit ? readerGoldSoftBg : readerPillBg,
+              borderColor: showTranslit ? palette.goldColor : palette.cardBorder,
             },
           ]}>
           <Ionicons
@@ -465,8 +509,8 @@ export default function SurahReaderScreen() {
           style={[
             styles.utilPill,
             {
-              backgroundColor: playbackRate !== 1 ? colors.goldSoft : colors.surfaceElevated,
-              borderColor: playbackRate !== 1 ? colors.gold : colors.border,
+              backgroundColor: playbackRate !== 1 ? readerGoldSoftBg : readerPillBg,
+              borderColor: playbackRate !== 1 ? palette.goldColor : palette.cardBorder,
             },
           ]}>
           <Ionicons
@@ -490,8 +534,8 @@ export default function SurahReaderScreen() {
           style={[
             styles.utilPill,
             {
-              backgroundColor: sleepTimerMode !== 'off' ? colors.primary : colors.surfaceElevated,
-              borderColor: sleepTimerMode !== 'off' ? colors.primary : colors.border,
+              backgroundColor: sleepTimerMode !== 'off' ? colors.primary : readerPillBg,
+              borderColor: sleepTimerMode !== 'off' ? colors.primary : palette.cardBorder,
               marginLeft: 'auto',
             },
           ]}>
@@ -607,11 +651,14 @@ export default function SurahReaderScreen() {
           keyExtractor={(item) => String(item.numberInSurah)}
           contentContainerStyle={styles.listContent}
           onScrollToIndexFailed={(info) => {
+            if (scrollRetryCountRef.current >= 4) return;
+            scrollRetryCountRef.current++;
             flatListRef.current?.scrollToOffset({
               offset: Math.max(0, info.averageItemLength * info.index),
               animated: false,
             });
-            setTimeout(() => {
+            if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+            scrollRetryTimerRef.current = setTimeout(() => {
               flatListRef.current?.scrollToIndex({
                 index: info.index,
                 animated: true,
@@ -644,6 +691,13 @@ export default function SurahReaderScreen() {
               quranTrack?.surahNumber === surahNumber &&
               quranTrack.mode === 'verse' &&
               quranTrack.ayahNumber === item.numberInSurah;
+            const activeVerseSameReciter =
+              activeVerse && quranTrack?.reciterId === settings.defaultReciter;
+            const displayArabic = stripLeadingBismillah(
+              item.arabic,
+              surahNumber,
+              item.numberInSurah
+            );
             const marked = isBookmarked(surahNumber, item.numberInSurah);
             const noteKey = `${surahNumber}:${item.numberInSurah}`;
             const savedNote = settings.ayahNotes?.[noteKey] ?? '';
@@ -653,7 +707,7 @@ export default function SurahReaderScreen() {
                 style={[
                   styles.ayahCard,
                   {
-                    backgroundColor: activeVerse ? colors.goldSoft : palette.cardBg,
+                    backgroundColor: activeVerse ? readerGoldSoftBg : palette.cardBg,
                     borderColor: activeVerse ? palette.goldColor : palette.cardBorder,
                   },
                 ]}>
@@ -662,7 +716,7 @@ export default function SurahReaderScreen() {
                     label={item.numberInSurah}
                     size={34}
                     strokeColor={activeVerse ? palette.goldColor : colors.primary}
-                    fillColor={activeVerse ? palette.cardBg : colors.primarySoft}
+                    fillColor={activeVerse ? palette.cardBg : readerPrimarySoftBg}
                     textColor={activeVerse ? palette.goldColor : colors.primary}
                   />
 
@@ -682,7 +736,7 @@ export default function SurahReaderScreen() {
                   <View style={styles.ayahActions}>
                     <Pressable
                       onPress={() => {
-                        if (activeVerse) {
+                        if (activeVerseSameReciter) {
                           togglePlayPause();
                         } else {
                           playVerse(
@@ -699,11 +753,11 @@ export default function SurahReaderScreen() {
                         {
                           backgroundColor: activeVerse
                             ? colors.gold
-                            : colors.primarySoft,
+                            : readerPrimarySoftBg,
                         },
                       ]}>
                       <Ionicons
-                        name={activeVerse && isPlaying ? 'pause' : 'play'}
+                        name={activeVerseSameReciter && isPlaying ? 'pause' : 'play'}
                         size={14}
                         color={activeVerse ? '#043528' : colors.primary}
                       />
@@ -715,7 +769,7 @@ export default function SurahReaderScreen() {
                           surahNumber,
                           surahName: surah.englishName,
                           ayahNumber: item.numberInSurah,
-                          arabicSnippet: item.arabic.slice(0, 60),
+                          arabicSnippet: displayArabic.slice(0, 60),
                         });
                         setLastRead({
                           surahNumber,
@@ -728,14 +782,14 @@ export default function SurahReaderScreen() {
                         styles.ayahActionBtn,
                         {
                           backgroundColor: marked
-                            ? colors.goldSoft
-                            : colors.surfaceElevated,
+                            ? readerGoldSoftBg
+                            : readerPillBg,
                         },
                       ]}>
                       <Ionicons
                         name={marked ? 'bookmark' : 'bookmark-outline'}
                         size={15}
-                        color={marked ? colors.gold : colors.textSecondary}
+                        color={marked ? palette.goldColor : palette.textSecondary}
                       />
                     </Pressable>
 
@@ -743,7 +797,7 @@ export default function SurahReaderScreen() {
                       onPress={() => handleCopyAyah(item)}
                       style={[
                         styles.ayahActionBtn,
-                        { backgroundColor: colors.surfaceElevated },
+                        { backgroundColor: readerPillBg },
                       ]}>
                       <Ionicons
                         name={copiedAyah === item.numberInSurah ? 'checkmark' : 'copy-outline'}
@@ -751,7 +805,7 @@ export default function SurahReaderScreen() {
                         color={
                           copiedAyah === item.numberInSurah
                             ? colors.success
-                            : colors.textSecondary
+                            : palette.textSecondary
                         }
                       />
                     </Pressable>
@@ -767,14 +821,14 @@ export default function SurahReaderScreen() {
                         styles.ayahActionBtn,
                         {
                           backgroundColor: savedNote
-                            ? colors.goldSoft
-                            : colors.surfaceElevated,
+                            ? readerGoldSoftBg
+                            : readerPillBg,
                         },
                       ]}>
                       <Ionicons
                         name={savedNote ? 'document-text' : 'create-outline'}
                         size={14}
-                        color={savedNote ? palette.goldColor : colors.textSecondary}
+                        color={savedNote ? palette.goldColor : palette.textSecondary}
                       />
                     </Pressable>
 
@@ -782,7 +836,7 @@ export default function SurahReaderScreen() {
                       onPress={() =>
                         setSharePayload({
                           title: surah.englishName,
-                          arabic: item.arabic,
+                          arabic: displayArabic,
                           translationEn: item.translation,
                           translationBn: item.translationBn,
                           reference: `Surah ${surah.englishName} (${surahNumber}:${item.numberInSurah})`,
@@ -790,7 +844,7 @@ export default function SurahReaderScreen() {
                       }
                       style={[
                         styles.ayahActionBtn,
-                        { backgroundColor: colors.surfaceElevated },
+                        { backgroundColor: readerPillBg },
                       ]}>
                       <Ionicons
                         name="share-social-outline"
@@ -811,7 +865,7 @@ export default function SurahReaderScreen() {
                     },
                   ]}>
                   {showTajweed
-                    ? tokenizeTajweed(item.arabic).map((seg, segIdx) => (
+                    ? tokenizeTajweed(displayArabic).map((seg, segIdx) => (
                         <Text
                           key={segIdx}
                           style={
@@ -822,7 +876,7 @@ export default function SurahReaderScreen() {
                           {seg.text}
                         </Text>
                       ))
-                    : item.arabic}
+                    : displayArabic}
                 </Text>
 
                 {showTranslit ? (
@@ -830,13 +884,13 @@ export default function SurahReaderScreen() {
                     {settings.translationLanguage === 'en' ||
                     settings.translationLanguage === 'both' ? (
                       <Text style={[styles.translitTextEn, { color: palette.goldColor }]}>
-                        {transliterateArabic(item.arabic, 'en')}
+                        {transliterateArabic(displayArabic, 'en')}
                       </Text>
                     ) : null}
                     {settings.translationLanguage === 'bn' ||
                     settings.translationLanguage === 'both' ? (
                       <Text style={[styles.translitTextBn, { color: palette.goldColor }]}>
-                        {transliterateArabic(item.arabicIndoPak || item.arabic, 'bn')}
+                        {transliterateArabic(item.arabicIndoPak || displayArabic, 'bn')}
                       </Text>
                     ) : null}
                   </View>
@@ -877,8 +931,8 @@ export default function SurahReaderScreen() {
                     style={[
                       styles.savedNoteBox,
                       {
-                        backgroundColor: colors.goldSoft,
-                        borderColor: colors.goldBorder,
+                        backgroundColor: readerGoldSoftBg,
+                        borderColor: palette.cardBorder,
                       },
                     ]}>
                     <Ionicons name="document-text-outline" size={13} color={palette.goldColor} />
@@ -906,12 +960,18 @@ export default function SurahReaderScreen() {
         transparent
         animationType="fade"
         onRequestClose={() => setNoteAyah(null)}>
-        <View style={styles.noteModalBackdrop}>
-          <View
-            style={[
-              styles.noteModalCard,
-              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-            ]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.noteModalBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View
+              style={[
+                styles.noteModalCard,
+                { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+              ]}>
             <Text style={[styles.noteModalTitle, { color: colors.text }]}>
               Ayah Note • {surah?.englishName ?? ''} {surahNumber}:{noteAyah?.numberInSurah}
             </Text>
@@ -966,7 +1026,8 @@ export default function SurahReaderScreen() {
               </View>
             </View>
           </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Sleep Timer Modal */}
       <Modal

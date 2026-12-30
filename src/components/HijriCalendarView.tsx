@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import { useIsFocused } from 'expo-router';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 
@@ -45,13 +46,24 @@ export function HijriCalendarView() {
     pendingQazaList,
   } = useSalahLog();
 
+  const isFocused = useIsFocused();
   const hijriOffsetDays = settings.hijriOffsetDays ?? 0;
 
   const [subView, setSubView] = useState<CalendarSubView>('log');
+  const [todayDate, setTodayDate] = useState(() => new Date());
   const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(() => formatDateKey(new Date()));
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>('weekly');
   const [editingExtraPrayer, setEditingExtraPrayer] = useState<FardPrayerName | null>(null);
+  const [showAllQaza, setShowAllQaza] = useState(false);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    const now = new Date();
+    if (formatDateKey(now) !== formatDateKey(todayDate)) {
+      setTodayDate(now);
+    }
+  }, [isFocused, todayDate]);
 
   const grid = useMemo(
     () => buildHijriMonthGrid(anchorDate, hijriOffsetDays),
@@ -59,8 +71,8 @@ export function HijriCalendarView() {
   );
   const ayyamAlBeed = useMemo(() => getAyyamAlBeedForGrid(grid.days), [grid.days]);
   const events = useMemo(
-    () => getUpcomingIslamicEvents(new Date(), hijriOffsetDays),
-    [hijriOffsetDays]
+    () => getUpcomingIslamicEvents(todayDate, hijriOffsetDays),
+    [todayDate, hijriOffsetDays]
   );
   const selectedDayLog = getDayLog(selectedDateKey);
   const selectedDateObj = useMemo(() => parseDateKey(selectedDateKey), [selectedDateKey]);
@@ -70,8 +82,8 @@ export function HijriCalendarView() {
   );
 
   const stats = useMemo(
-    () => computePeriodStats(logs, statsPeriod, anchorDate),
-    [logs, statsPeriod, anchorDate]
+    () => computePeriodStats(logs, statsPeriod, todayDate),
+    [logs, statsPeriod, todayDate]
   );
 
   const selectedDaySummary = useMemo(() => {
@@ -584,9 +596,11 @@ export function HijriCalendarView() {
                   ]}>
                   <View style={styles.logRow}>
                     <Pressable
-                      onPress={() =>
-                        setEditingExtraPrayer(isEditingExtra ? null : prayer)
-                      }
+                      onPress={() => {
+                        if (status === 'prayed' || status === 'qaza') {
+                          setEditingExtraPrayer(isEditingExtra ? null : prayer);
+                        }
+                      }}
                       style={{ flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
                         <Text style={[styles.logPrayerName, { color: colors.text }]}>
@@ -725,12 +739,13 @@ export function HijriCalendarView() {
                 </Text>
               </View>
             ) : (
-              pendingQazaList.slice(0, 8).map((q, idx) => (
+              <>
+                {(showAllQaza ? pendingQazaList : pendingQazaList.slice(0, 8)).map((q, idx, arr) => (
                 <View
                   key={`${q.dateKey}-${q.prayer}`}
                   style={[
                     styles.qazaRow,
-                    idx < Math.min(7, pendingQazaList.length - 1) && {
+                    idx < arr.length - 1 && {
                       borderBottomWidth: 1,
                       borderBottomColor: colors.borderSubtle,
                     },
@@ -754,7 +769,19 @@ export function HijriCalendarView() {
                     <Text style={styles.qazaDoneText}>Mark Qaza Done</Text>
                   </Pressable>
                 </View>
-              ))
+                ))}
+                {pendingQazaList.length > 8 ? (
+                  <Pressable
+                    onPress={() => setShowAllQaza((v) => !v)}
+                    style={{ paddingVertical: 10, alignItems: 'center' }}>
+                    <Text style={{ fontFamily: Fonts.semiBold, fontSize: 12, color: colors.primary }}>
+                      {showAllQaza
+                        ? 'Show fewer'
+                        : `Show all (${pendingQazaList.length})`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </>
             )}
           </View>
 
@@ -992,9 +1019,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   moonStepBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },

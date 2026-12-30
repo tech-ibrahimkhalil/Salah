@@ -47,9 +47,12 @@ export function AdhanAdjustModal({ visible, onClose }: AdhanAdjustModalProps) {
     [settings.location, today, settings.calculationMethod, settings.madhab]
   );
 
-  const customCount = FARD_PRAYERS.filter(
-    (p) => settings.prayerAdjustments[p]?.mode !== 'auto'
-  ).length;
+  const customCount = FARD_PRAYERS.filter((p) => {
+    const adj = settings.prayerAdjustments[p];
+    if (!adj || adj.mode === 'auto') return false;
+    if (adj.mode === 'offset' && adj.offsetMinutes === 0) return false;
+    return true;
+  }).length;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -143,6 +146,7 @@ export function AdhanAdjustModal({ visible, onClose }: AdhanAdjustModalProps) {
           calculatedTime={editingPrayer ? baseTimes[editingPrayer] : today}
           onClose={() => setEditingPrayer(null)}
           timeOnly
+          asOverlay
         />
       </ScreenContainer>
     </Modal>

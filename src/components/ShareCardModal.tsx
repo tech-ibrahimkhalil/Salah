@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -81,48 +82,50 @@ function downloadWebCardPng(payload: ShareCardPayload): void {
   ctx.textAlign = 'center';
   ctx.fillText(payload.title.toUpperCase(), 540, 160);
 
-  // Arabic text
+  // Arabic text (bounded so EN + BN + Reference + Watermark never overlap or clip off 1350px)
   ctx.fillStyle = '#FAF6EE';
-  ctx.font = 'bold 54px serif';
+  ctx.font = 'bold 46px serif';
   ctx.direction = 'rtl';
-  const arLines = wrapCanvasText(ctx, payload.arabic, 860).slice(0, 6);
-  let y = 340;
+  const arLines = wrapCanvasText(ctx, payload.arabic, 860).slice(0, 5);
+  let y = 260;
   for (const l of arLines) {
     ctx.fillText(l, 540, y);
-    y += 92;
+    y += 76;
   }
 
   // English / Bangla meaning
   ctx.direction = 'ltr';
-  y += 50;
+  y += 32;
   if (payload.translationEn) {
     ctx.fillStyle = 'rgba(250,246,238,0.92)';
-    ctx.font = '32px sans-serif';
-    for (const l of wrapCanvasText(ctx, payload.translationEn, 860).slice(0, 6)) {
+    ctx.font = '28px sans-serif';
+    for (const l of wrapCanvasText(ctx, payload.translationEn, 860).slice(0, 5)) {
+      if (y > 900) break;
       ctx.fillText(l, 540, y);
-      y += 48;
+      y += 42;
     }
-    y += 28;
+    y += 22;
   }
   if (payload.translationBn) {
     ctx.fillStyle = 'rgba(242,214,123,0.92)';
-    ctx.font = '30px sans-serif';
-    for (const l of wrapCanvasText(ctx, payload.translationBn, 860).slice(0, 5)) {
+    ctx.font = '27px sans-serif';
+    for (const l of wrapCanvasText(ctx, payload.translationBn, 860).slice(0, 4)) {
+      if (y > 1090) break;
       ctx.fillText(l, 540, y);
-      y += 46;
+      y += 42;
     }
-    y += 24;
+    y += 20;
   }
 
-  // Reference
+  // Reference (always placed below text and cleanly above watermark)
   ctx.fillStyle = '#E5C158';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.fillText(`— ${payload.reference}`, 540, Math.min(1140, y + 30));
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText(`— ${payload.reference}`, 540, Math.min(1165, Math.max(y + 18, 920)));
 
   // Watermark
   ctx.fillStyle = 'rgba(250,246,238,0.6)';
   ctx.font = '24px sans-serif';
-  ctx.fillText('Salah • Call for Prayer, Call for Jannah', 540, 1230);
+  ctx.fillText('Salah • Call for Prayer, Call for Jannah', 540, 1235);
 
   const link = document.createElement('a');
   link.download = `salah-${payload.reference.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}.png`;
@@ -133,6 +136,17 @@ function downloadWebCardPng(payload: ShareCardPayload): void {
 export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProps) {
   const { colors } = useAppTheme();
   const [feedback, setFeedback] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setFeedback(null);
+  }, [payload, visible]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   if (!payload) return null;
 
@@ -147,11 +161,16 @@ export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProp
     .filter(Boolean)
     .join('\n\n');
 
+  const flashFeedback = (msg: string, ms = 1800) => {
+    setFeedback(msg);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setFeedback(null), ms);
+  };
+
   const handleCopy = async () => {
     try {
       await Clipboard.setStringAsync(formattedText);
-      setFeedback('Copied to clipboard!');
-      setTimeout(() => setFeedback(null), 1800);
+      flashFeedback('Copied to clipboard!', 1800);
     } catch {}
   };
 
@@ -159,8 +178,7 @@ export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProp
     if (Platform.OS === 'web') {
       try {
         downloadWebCardPng(payload);
-        setFeedback('Card image downloaded!');
-        setTimeout(() => setFeedback(null), 2000);
+        flashFeedback('Card image downloaded!', 2000);
       } catch {
         await handleCopy();
       }
@@ -173,11 +191,12 @@ export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProp
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View
+      <Pressable style={styles.backdrop} onPress={onClose}>
+        <Pressable
+          onPress={(e) => e.stopPropagation?.()}
           style={[
             styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.surface, borderColor: colors.border, maxHeight: '88%' },
           ]}>
           <View style={styles.sheetHeader}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>
@@ -190,34 +209,36 @@ export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProp
             </Pressable>
           </View>
 
-          {/* Emerald & Gold Quote Card Preview */}
-          <LinearGradient
-            colors={['#0D4435', '#06281F', '#041913']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.quoteCard}>
-            <IslamicPattern color="#F2D67B" opacity={0.1} size={46} />
-            <View style={styles.quoteInner}>
-              <Text style={styles.quoteEyebrow}>{payload.title}</Text>
-              <Text style={styles.quoteArabic} numberOfLines={6}>
-                {payload.arabic}
-              </Text>
-              {payload.translationEn ? (
-                <Text style={styles.quoteEn} numberOfLines={5}>
-                  {payload.translationEn}
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {/* Emerald & Gold Quote Card Preview */}
+            <LinearGradient
+              colors={['#0D4435', '#06281F', '#041913']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.quoteCard}>
+              <IslamicPattern color="#F2D67B" opacity={0.1} size={46} />
+              <View style={styles.quoteInner}>
+                <Text style={styles.quoteEyebrow}>{payload.title}</Text>
+                <Text style={styles.quoteArabic} numberOfLines={6}>
+                  {payload.arabic}
                 </Text>
-              ) : null}
-              {payload.translationBn ? (
-                <Text style={styles.quoteBn} numberOfLines={4}>
-                  {payload.translationBn}
+                {payload.translationEn ? (
+                  <Text style={styles.quoteEn} numberOfLines={5}>
+                    {payload.translationEn}
+                  </Text>
+                ) : null}
+                {payload.translationBn ? (
+                  <Text style={styles.quoteBn} numberOfLines={4}>
+                    {payload.translationBn}
+                  </Text>
+                ) : null}
+                <Text style={styles.quoteRef}>— {payload.reference}</Text>
+                <Text style={styles.watermark}>
+                  Salah • Call for Prayer, Call for Jannah
                 </Text>
-              ) : null}
-              <Text style={styles.quoteRef}>— {payload.reference}</Text>
-              <Text style={styles.watermark}>
-                Salah • Call for Prayer, Call for Jannah
-              </Text>
-            </View>
-          </LinearGradient>
+              </View>
+            </LinearGradient>
+          </ScrollView>
 
           {feedback ? (
             <Text style={[styles.feedback, { color: colors.primary }]}>{feedback}</Text>
@@ -248,8 +269,8 @@ export function ShareCardModal({ visible, payload, onClose }: ShareCardModalProp
               </Text>
             </Pressable>
           </View>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }

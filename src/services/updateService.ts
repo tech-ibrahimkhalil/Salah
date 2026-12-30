@@ -145,7 +145,7 @@ export async function checkForGitHubUpdate(options?: {
         const tagName = (manifest.tagName ?? '').trim();
         if (tagName) {
           await saveUpdateMeta({ lastCheckedAt: Date.now() });
-          const apkName = manifest.apkName ?? `salah-${tagName}.apk`;
+          const apkName = manifest.apkName ?? `salah-${tagName}-arm64.apk`;
           const release: GitHubReleaseInfo = {
             tagName,
             version: (manifest.version ?? tagName).replace(/^v/i, ''),
@@ -195,7 +195,7 @@ export async function checkForGitHubUpdate(options?: {
         }
         if (tagName) {
           await saveUpdateMeta({ lastCheckedAt: Date.now() });
-          const apkName = `salah-${tagName}.apk`;
+          const apkName = `salah-${tagName}-arm64.apk`;
           const release: GitHubReleaseInfo = {
             tagName,
             version: tagName.replace(/^v/i, ''),
@@ -355,7 +355,7 @@ export async function downloadAndInstallUpdate(
 ): Promise<{ launched: 'installer' | 'browser' }> {
   if (Platform.OS === 'android' && release.apkUrl) {
     try {
-      const safeFileName = (release.apkName || `salah-${release.tagName}.apk`).replace(
+      const safeFileName = (release.apkName || `salah-${release.tagName}-arm64.apk`).replace(
         /[^a-zA-Z0-9._-]/g,
         '_'
       );
@@ -374,7 +374,15 @@ export async function downloadAndInstallUpdate(
         },
       });
 
-      const downloaded = await task.downloadAsync();
+      const downloaded = await (async () => {
+        try {
+          return await task.downloadAsync();
+        } finally {
+          try {
+            (task as unknown as { release?: () => void }).release?.();
+          } catch {}
+        }
+      })();
       if (!downloaded) {
         throw new Error('Download did not complete.');
       }
@@ -405,6 +413,10 @@ const BACKUP_KEYS = [
   '@noor_salah_ramadan_v1',
   '@noor_salah_khatam_v1',
   '@noor_salah_quran_learn_v1',
+  '@noor_salah_adhkar_v1',
+  '@noor_salah_mushaf_page_hafezi',
+  '@noor_salah_mushaf_page_madinah',
+  '@noor_salah_mushaf_font_size',
 ];
 
 /**
@@ -451,12 +463,38 @@ export async function importUserDataBackup(
     throw new Error('This backup does not belong to the Salah app.');
   }
 
+  const JSON_OBJECT_KEYS = new Set([
+    '@noor_salah_settings_v1',
+    '@noor_salah_logs_v1',
+    '@noor_salah_ramadan_v1',
+    '@noor_salah_khatam_v1',
+    '@noor_salah_quran_learn_v1',
+    '@noor_salah_adhkar_v1',
+  ]);
   const pairs: [string, string][] = [];
   for (const key of BACKUP_KEYS) {
     const val = parsed.data[key];
-    if (typeof val === 'string' && val.length > 0) {
-      pairs.push([key, val]);
+    if (typeof val !== 'string' || val.length === 0) continue;
+    if (JSON_OBJECT_KEYS.has(key)) {
+      try {
+        const inner = JSON.parse(val);
+        if (!inner || typeof inner !== 'object' || Array.isArray(inner)) continue;
+      } catch {
+        continue;
+      }
+    } else if (key === '@noor_salah_theme_mode') {
+      if (val !== 'system' && val !== 'light' && val !== 'dark') continue;
+    } else if (
+      key === '@noor_salah_mushaf_page_hafezi' ||
+      key === '@noor_salah_mushaf_page_madinah'
+    ) {
+      const p = Number.parseInt(val, 10);
+      if (!Number.isFinite(p) || p < 1 || p > 604) continue;
+    } else if (key === '@noor_salah_mushaf_font_size') {
+      const fs = Number.parseInt(val, 10);
+      if (!Number.isFinite(fs) || fs < 16 || fs > 40) continue;
     }
+    pairs.push([key, val]);
   }
   if (pairs.length === 0) {
     throw new Error('No restorable Salah data found in this backup.');

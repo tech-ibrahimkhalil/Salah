@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
@@ -26,6 +27,7 @@ import { useSettings } from '@/src/context/SettingsContext';
 import { useAppTheme } from '@/src/context/ThemeContext';
 import { DUA_CATEGORY_META, DUAS } from '@/src/data/duas';
 import { useAppStrings } from '@/src/i18n/translations';
+import { normalizeArabicForSearch } from '@/src/services/quranService';
 import {
   stopSpeaking,
   subscribeSpeech,
@@ -130,19 +132,22 @@ export default function DuasScreen() {
       return [];
     }
     const q = trimmedQuery.toLowerCase();
+    const normAr = normalizeArabicForSearch(trimmedQuery);
+    const hasArabic = /[\u0600-\u06FF]/.test(trimmedQuery);
     return DUAS.filter((d) => {
-      if (!q) {
-        if (selectedCategory === 'Favorites' && !settings.favoriteDuas.includes(d.id)) {
-          return false;
-        }
-        if (
-          selectedCategory &&
-          selectedCategory !== 'All' &&
-          selectedCategory !== 'Favorites' &&
-          d.category !== selectedCategory
-        ) {
-          return false;
-        }
+      if (selectedCategory === 'Favorites' && !settings.favoriteDuas.includes(d.id)) {
+        return false;
+      }
+      if (
+        selectedCategory &&
+        selectedCategory !== 'All' &&
+        selectedCategory !== 'Favorites' &&
+        d.category !== selectedCategory
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      if (hasArabic && normalizeArabicForSearch(d.arabic).includes(normAr)) {
         return true;
       }
       return (
@@ -159,15 +164,18 @@ export default function DuasScreen() {
   }, [isHubView, trimmedQuery, selectedCategory, settings.favoriteDuas]);
 
   const filteredMyDuas = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
     if (!q) return myDuas;
+    const normAr = normalizeArabicForSearch(trimmedQuery);
+    const hasArabic = /[\u0600-\u06FF]/.test(trimmedQuery);
     return myDuas.filter(
       (d) =>
         d.title.toLowerCase().includes(q) ||
         d.translation.toLowerCase().includes(q) ||
-        d.arabic.includes(query.trim())
+        d.arabic.includes(trimmedQuery) ||
+        (hasArabic && normalizeArabicForSearch(d.arabic).includes(normAr))
     );
-  }, [myDuas, query]);
+  }, [myDuas, trimmedQuery]);
 
   const handleTapRepeat = (duaId: string, target: number) => {
     if (Platform.OS !== 'web') {
@@ -417,6 +425,7 @@ export default function DuasScreen() {
             setHoverCardId(hit);
           }
         },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderRelease: () => {
           const st = dragStateRef.current;
           if (st.active && st.cardId) {
@@ -471,7 +480,11 @@ export default function DuasScreen() {
       : null;
 
   const activeListTitle = trimmedQuery
-    ? `${showBn && !showEn ? 'সার্চ ফলাফল' : 'Search Results'} (${filteredDuas.length})`
+    ? `${showBn && !showEn ? 'সার্চ ফলাফল' : 'Search Results'} (${
+        selectedCategory === 'My Duas'
+          ? filteredMyDuas.length
+          : filteredDuas.length + (selectedCategory === null ? filteredMyDuas.length : 0)
+      })`
     : selectedCategory === 'All'
     ? `${t.catAll} (${DUAS.length})`
     : selectedCategory === 'Favorites'
@@ -769,6 +782,12 @@ export default function DuasScreen() {
                             touchCardIdRef.current = card.id;
                           }
                         }}
+                        onTouchEnd={() => {
+                          touchCardIdRef.current = null;
+                        }}
+                        onTouchCancel={() => {
+                          touchCardIdRef.current = null;
+                        }}
                         {...webDragProps}
                         style={[
                           styles.catCardWrap,
@@ -884,6 +903,9 @@ export default function DuasScreen() {
                               setTimeout(() => {
                                 ctrlPressedRef.current = false;
                               }, 60);
+                            }}
+                            onTouchCancel={() => {
+                              ctrlPressedRef.current = false;
                             }}
                             style={[styles.cardCtrlRow, { borderTopColor: colors.borderSubtle }]}>
                             <Pressable
@@ -1271,12 +1293,18 @@ export default function DuasScreen() {
         transparent
         animationType="slide"
         onRequestClose={() => setAddModalOpen(false)}>
-        <View style={styles.addModalBackdrop}>
-          <View
-            style={[
-              styles.addModalCard,
-              { backgroundColor: colors.surface, borderColor: colors.goldBorder },
-            ]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.addModalBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View
+              style={[
+                styles.addModalCard,
+                { backgroundColor: colors.surface, borderColor: colors.goldBorder },
+              ]}>
             <Text style={[styles.addModalTitle, { color: colors.text }]}>
               {t.addPersonalDua}
             </Text>
@@ -1346,8 +1374,9 @@ export default function DuasScreen() {
                 </Text>
               </Pressable>
             </View>
-          </View>
-        </View>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
     </ScreenContainer>
   );

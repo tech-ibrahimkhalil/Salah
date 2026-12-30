@@ -60,6 +60,14 @@ export default function KhatamScreen() {
     persist({ ...state, pagesRead: nextPages, completedParas: paras });
   };
 
+  const getJuzPageRange = (juz: number): [number, number] => {
+    const idx = JUZ_LIST.findIndex((j) => j.juz === juz);
+    if (idx < 0) return [1, 1];
+    const startPage = JUZ_LIST[idx].startPage;
+    const endPage = idx < JUZ_LIST.length - 1 ? JUZ_LIST[idx + 1].startPage - 1 : TOTAL_PAGES;
+    return [startPage, endPage];
+  };
+
   const togglePara = (juz: number) => {
     if (Platform.OS !== 'web') {
       Haptics.selectionAsync().catch(() => {});
@@ -68,11 +76,16 @@ export default function KhatamScreen() {
     const completedParas = exists
       ? state.completedParas.filter((p) => p !== juz)
       : [...state.completedParas, juz].sort((a, b) => a - b);
+    let nextReadPages = state.readPages ?? [];
+    if (exists) {
+      const [startPage, endPage] = getJuzPageRange(juz);
+      nextReadPages = nextReadPages.filter((p) => p < startPage || p > endPage);
+    }
     const pagesRead = Math.min(
       TOTAL_PAGES,
       Math.round((completedParas.length / 30) * TOTAL_PAGES)
     );
-    persist({ ...state, completedParas, pagesRead });
+    persist({ ...state, completedParas, pagesRead, readPages: nextReadPages });
   };
 
   const dailyPages = Math.ceil(TOTAL_PAGES / state.goalDays);

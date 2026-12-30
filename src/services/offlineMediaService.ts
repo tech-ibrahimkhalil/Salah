@@ -9,6 +9,63 @@ export type OfflineAudioStatus = 'inbuilt' | 'downloaded' | 'online';
 
 const MADINAH_DIR_NAME = 'salah_mushaf_madinah';
 const AUDIO_ROOT_NAME = 'salah_audio';
+const MIN_VALID_MEDIA_BYTES = 1024;
+let madinahGeneration = 0;
+let audioGeneration = 0;
+
+function isValidMediaFile(file: File): boolean {
+  try {
+    if (!file.exists) return false;
+    const sz = typeof file.size === 'number' ? file.size : 0;
+    if (sz < MIN_VALID_MEDIA_BYTES) {
+      try {
+        file.delete();
+      } catch {}
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadToFileAtomically(
+  url: string,
+  dest: File,
+  signal?: { cancelled: boolean },
+  isStale?: () => boolean
+): Promise<boolean> {
+  const tmp = new File(dest.parentDirectory, `${dest.name}.tmp`);
+  try {
+    if (tmp.exists) {
+      try {
+        tmp.delete();
+      } catch {}
+    }
+    await File.downloadFileAsync(url, tmp, { idempotent: true });
+    if (signal?.cancelled || isStale?.()) {
+      try {
+        if (tmp.exists) tmp.delete();
+      } catch {}
+      return false;
+    }
+    if (!isValidMediaFile(tmp)) {
+      return false;
+    }
+    if (dest.exists) {
+      try {
+        dest.delete();
+      } catch {}
+    }
+    tmp.move(dest);
+    return isValidMediaFile(dest);
+  } catch {
+    try {
+      if (tmp.exists) tmp.delete();
+    } catch {}
+    return false;
+  }
+}
 
 function getMadinahDir(): Directory {
   return new Directory(Paths.document, MADINAH_DIR_NAME);
@@ -45,7 +102,7 @@ export function getMadinahPageUri(page: number): string {
   }
   try {
     const file = getMadinahPageFile(page);
-    if (file.exists) {
+    if (isValidMediaFile(file)) {
       return file.uri;
     }
   } catch {
@@ -56,11 +113,7 @@ export function getMadinahPageUri(page: number): string {
 
 export function isMadinahPageDownloaded(page: number): boolean {
   if (Platform.OS === 'web') return false;
-  try {
-    return getMadinahPageFile(page).exists;
-  } catch {
-    return false;
-  }
+  return isValidMediaFile(getMadinahPageFile(page));
 }
 
 export function getDownloadedMadinahPageCount(): number {
@@ -68,7 +121,10 @@ export function getDownloadedMadinahPageCount(): number {
   try {
     const dir = getMadinahDir();
     if (!dir.exists) return 0;
-    return dir.list().filter((entry) => entry instanceof File && entry.name.endsWith('.png')).length;
+    return dir
+      .list()
+      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.png') && isValidMediaFile(entry))
+      .length;
   } catch {
     return 0;
   }
@@ -84,6 +140,7 @@ export async function downloadMadinahPages(
   }
 
   ensureDirectory(getMadinahDir());
+  const myGen = madinahGeneration;
   let done = 0;
   let downloaded = 0;
   let failed = 0;
@@ -91,30 +148,32 @@ export async function downloadMadinahPages(
   const BATCH_SIZE = 4;
 
   for (let i = 0; i < total; i += BATCH_SIZE) {
-    if (signal?.cancelled) break;
+    if (signal?.cancelled || myGen !== madinahGeneration) break;
     const batch = pages.slice(i, i + BATCH_SIZE);
 
     await Promise.all(
       batch.map(async (page) => {
-        if (signal?.cancelled) return;
+        if (signal?.cancelled || myGen !== madinahGeneration) return;
         const dest = getMadinahPageFile(page);
-        if (dest.exists) {
+        if (isValidMediaFile(dest)) {
           downloaded++;
           done++;
           onProgress?.(done, total);
           return;
         }
-        try {
-          await File.downloadFileAsync(getMadinahPageRemoteUrl(page), dest, {
-            idempotent: true,
-          });
+        const ok = await downloadToFileAtomically(
+          getMadinahPageRemoteUrl(page),
+          dest,
+          signal,
+          () => myGen !== madinahGeneration
+        );
+        if (ok) {
           downloaded++;
-        } catch {
+        } else if (!signal?.cancelled && myGen === madinahGeneration) {
           failed++;
-        } finally {
-          done++;
-          onProgress?.(done, total);
         }
+        done++;
+        onProgress?.(done, total);
       })
     );
   }
@@ -124,6 +183,7 @@ export async function downloadMadinahPages(
 
 export async function clearMadinahPages(): Promise<void> {
   if (Platform.OS === 'web') return;
+  madinahGeneration++;
   try {
     const dir = getMadinahDir();
     if (dir.exists) {
@@ -139,12 +199,8 @@ export function isSurahAudioOffline(
   surahNumber: number
 ): OfflineAudioStatus {
   if (Platform.OS !== 'web') {
-    try {
-      if (getSurahAudioFile(reciterId, surahNumber).exists) {
-        return 'downloaded';
-      }
-    } catch {
-      // Ignore file errors
+    if (isValidMediaFile(getSurahAudioFile(reciterId, surahNumber))) {
+      return 'downloaded';
     }
   }
   if (reciterId === 'alafasy' && INBUILT_SURAH_AUDIO[surahNumber]) {
@@ -159,13 +215,9 @@ export function getLocalSurahAudioSource(
 ): string | number | null {
   if (Platform.OS === 'web') return null;
 
-  try {
-    const file = getSurahAudioFile(reciterId, surahNumber);
-    if (file.exists) {
-      return file.uri;
-    }
-  } catch {
-    // Continue to inbuilt check
+  const file = getSurahAudioFile(reciterId, surahNumber);
+  if (isValidMediaFile(file)) {
+    return file.uri;
   }
 
   if (reciterId === 'alafasy' && INBUILT_SURAH_AUDIO[surahNumber]) {
@@ -182,7 +234,7 @@ export function getDownloadedSurahNumbers(reciterId: ReciterId): number[] {
     if (!dir.exists) return [];
     return dir
       .list()
-      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.mp3'))
+      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.mp3') && isValidMediaFile(entry))
       .map((f) => {
         const match = f.name.match(/surah_(\d{3})\.mp3/);
         return match ? Number.parseInt(match[1], 10) : 0;
@@ -196,7 +248,8 @@ export function getDownloadedSurahNumbers(reciterId: ReciterId): number[] {
 
 export async function downloadSurahAudio(
   reciterId: ReciterId,
-  surahNumber: number
+  surahNumber: number,
+  signal?: { cancelled: boolean }
 ): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   if (reciterId === 'alafasy' && INBUILT_SURAH_AUDIO[surahNumber]) {
@@ -206,11 +259,14 @@ export async function downloadSurahAudio(
   try {
     ensureDirectory(getReciterAudioDir(reciterId));
     const dest = getSurahAudioFile(reciterId, surahNumber);
-    if (dest.exists) return true;
-    await File.downloadFileAsync(getSurahAudioUrl(reciterId, surahNumber), dest, {
-      idempotent: true,
-    });
-    return dest.exists;
+    if (isValidMediaFile(dest)) return true;
+    const myGen = audioGeneration;
+    return await downloadToFileAtomically(
+      getSurahAudioUrl(reciterId, surahNumber),
+      dest,
+      signal,
+      () => myGen !== audioGeneration
+    );
   } catch {
     return false;
   }
@@ -225,12 +281,13 @@ export async function downloadAllSurahsAudio(
     return { downloaded: 0, failed: 0 };
   }
 
+  const myGen = audioGeneration;
   let downloaded = 0;
   let failed = 0;
   const total = 114;
 
   for (let s = 1; s <= total; s++) {
-    if (signal?.cancelled) break;
+    if (signal?.cancelled || myGen !== audioGeneration) break;
     onProgress?.(s - 1, total, s);
     const status = isSurahAudioOffline(reciterId, s);
     if (status === 'inbuilt' || status === 'downloaded') {
@@ -238,10 +295,10 @@ export async function downloadAllSurahsAudio(
       onProgress?.(s, total, s);
       continue;
     }
-    const ok = await downloadSurahAudio(reciterId, s);
+    const ok = await downloadSurahAudio(reciterId, s, signal);
     if (ok) {
       downloaded++;
-    } else {
+    } else if (!signal?.cancelled && myGen === audioGeneration) {
       failed++;
     }
     onProgress?.(s, total, s);
@@ -252,6 +309,7 @@ export async function downloadAllSurahsAudio(
 
 export async function clearReciterAudio(reciterId: ReciterId): Promise<void> {
   if (Platform.OS === 'web') return;
+  audioGeneration++;
   try {
     const dir = getReciterAudioDir(reciterId);
     if (dir.exists) {

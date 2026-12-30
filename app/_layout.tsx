@@ -18,7 +18,7 @@ import * as Notifications from 'expo-notifications';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
@@ -48,11 +48,18 @@ function AppShell() {
   const { settings } = useSettings();
   const { openUpdateModal } = useUpdate();
 
-  // Listen for notification taps on native to launch Adhan overlay or Update modal
+  const handledNotifIdsRef = useRef<Set<string>>(new Set());
+
+  // Listen for notification taps (both warm & cold-start) on native
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+    const handleResponse = (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!response) return;
+      const notifId = response.notification.request.identifier;
+      if (notifId && handledNotifIdsRef.current.has(notifId)) return;
+      if (notifId) handledNotifIdsRef.current.add(notifId);
+
       const data = response.notification.request.content.data as {
         type?: string;
         prayer?: PrayerName;
@@ -74,7 +81,14 @@ function AppShell() {
           isPreview: false,
         });
       }
-    });
+    };
+
+    try {
+      const last = Notifications.getLastNotificationResponse?.();
+      if (last) handleResponse(last);
+    } catch {}
+
+    const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
 
     return () => sub.remove();
   }, [playAdhan, openUpdateModal, settings.muezzin]);

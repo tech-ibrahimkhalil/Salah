@@ -3,6 +3,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -34,8 +36,25 @@ const GRAMS_PER_BHORI = 11.664;
 const NISAB_SILVER_GRAMS = 612.36; // 52.5 bhori
 const NISAB_GOLD_GRAMS = 87.48; // 7.5 bhori
 
+const BN_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
 function parseNum(val: string): number {
-  const n = Number.parseFloat(val.replace(/,/g, ''));
+  const normalized = val
+    .replace(/[০-৯]/g, (d) => BN_DIGIT_MAP[d] ?? d)
+    .replace(/,/g, '')
+    .trim();
+  const n = Number.parseFloat(normalized);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
@@ -98,7 +117,9 @@ export default function ZakatScreen() {
   }, [cash, goldWeight, silverWeight, investments, debts, goldPricePerGram, silverPricePerGram, unit, nisabBasis, currency]);
 
   const fmt = (n: number) =>
-    `${result.symbol}${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+    `${result.symbol}${n.toLocaleString(undefined, {
+      maximumFractionDigits: currency === 'BDT' ? 0 : 2,
+    })}`;
 
   return (
     <ScreenContainer includeBottom style={{ backgroundColor: colors.background }}>
@@ -127,9 +148,13 @@ export default function ZakatScreen() {
         </Pressable>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
         {/* Result Summary Hero */}
         <LinearGradient
           colors={colors.heroGradient}
@@ -151,7 +176,11 @@ export default function ZakatScreen() {
                 styles.statusPillText,
                 { color: result.isDue ? '#043528' : '#FAF6EE' },
               ]}>
-              {result.isDue ? 'ZAKAT DUE (2.5%)' : 'BELOW NISAB THRESHOLD'}
+              {result.nisabThreshold <= 0
+                ? 'ENTER GOLD/SILVER RATE'
+                : result.isDue
+                ? 'ZAKAT DUE (2.5%)'
+                : 'BELOW NISAB THRESHOLD'}
             </Text>
           </View>
 
@@ -347,7 +376,8 @@ export default function ZakatScreen() {
           market price for exact calculation. Zakat applies when net zakatable wealth
           remains above Nisab for one lunar year (Hawl).
         </Text>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </ScreenContainer>
   );
 }

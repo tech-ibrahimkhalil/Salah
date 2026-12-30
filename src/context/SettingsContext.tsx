@@ -1,8 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { DEFAULT_LOCATION } from '@/src/data/cities';
+import {
+  canScheduleNativeExactAlarms,
+  isNativeAdhanAvailable,
+  refreshNativeWidgets,
+} from '@/src/services/nativeAdhanService';
 import { scheduleWeeklyAdhanNotifications } from '@/src/services/notificationService';
 import { DEFAULT_PRAYER_ADJUSTMENTS } from '@/src/services/prayerService';
 import type {
@@ -124,6 +130,7 @@ interface SettingsContextValue {
   setPrayerAutoSilentDelayMin: (mins: AutoSilentDelayMin) => void;
   setPrayerAutoSilentDurationMin: (mins: AutoSilentDurationMin) => void;
   rescheduleAdhanNotifications: () => Promise<{ scheduled: number; permissionGranted: boolean }>;
+  reloadSettingsFromStorage: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -136,98 +143,102 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const lastAutoScheduleRef = useRef<number>(0);
+  const notificationPermissionRef = useRef<boolean | null>(null);
+  const exactAlarmAllowedRef = useRef<boolean | null>(null);
+
+  const reloadSettingsFromStorage = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      setSettings((prev) => ({
+        ...prev,
+        ...parsed,
+        location: parsed.location ?? prev.location,
+        prayerAlerts: {
+          ...prev.prayerAlerts,
+          ...(parsed.prayerAlerts ?? {}),
+        },
+        prayerAdjustments: {
+          ...prev.prayerAdjustments,
+          ...(parsed.prayerAdjustments ?? {}),
+        },
+        tasbih: {
+          ...prev.tasbih,
+          ...(parsed.tasbih ?? {}),
+        },
+        bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : prev.bookmarks,
+        favoriteDuas: Array.isArray(parsed.favoriteDuas) ? parsed.favoriteDuas : prev.favoriteDuas,
+        ayahNotes:
+          parsed.ayahNotes && typeof parsed.ayahNotes === 'object'
+            ? parsed.ayahNotes
+            : prev.ayahNotes,
+        customDuas: Array.isArray(parsed.customDuas) ? parsed.customDuas : prev.customDuas,
+        favoriteHadiths: Array.isArray(parsed.favoriteHadiths)
+          ? parsed.favoriteHadiths
+          : prev.favoriteHadiths,
+        showTajweedColors:
+          typeof parsed.showTajweedColors === 'boolean'
+            ? parsed.showTajweedColors
+            : prev.showTajweedColors,
+        showTransliteration:
+          typeof parsed.showTransliteration === 'boolean'
+            ? parsed.showTransliteration
+            : prev.showTransliteration,
+        hijriOffsetDays:
+          typeof parsed.hijriOffsetDays === 'number' &&
+          Number.isFinite(parsed.hijriOffsetDays)
+            ? Math.max(-2, Math.min(2, Math.round(parsed.hijriOffsetDays)))
+            : prev.hijriOffsetDays,
+        ramadanHomeMode:
+          parsed.ramadanHomeMode === 'auto' ||
+          parsed.ramadanHomeMode === 'show' ||
+          parsed.ramadanHomeMode === 'hide'
+            ? parsed.ramadanHomeMode
+            : prev.ramadanHomeMode,
+        duaCardOrder: Array.isArray(parsed.duaCardOrder)
+          ? parsed.duaCardOrder.filter((x): x is string => typeof x === 'string')
+          : prev.duaCardOrder,
+        homeQuickCardOrder: Array.isArray(parsed.homeQuickCardOrder)
+          ? parsed.homeQuickCardOrder.filter((x): x is string => typeof x === 'string')
+          : prev.homeQuickCardOrder,
+        homeSectionOrder: Array.isArray(parsed.homeSectionOrder)
+          ? parsed.homeSectionOrder.filter((x): x is string => typeof x === 'string')
+          : prev.homeSectionOrder,
+        adhanOverrideSilent:
+          typeof parsed.adhanOverrideSilent === 'boolean'
+            ? parsed.adhanOverrideSilent
+            : prev.adhanOverrideSilent,
+        fajrFadeIn:
+          typeof parsed.fajrFadeIn === 'boolean'
+            ? parsed.fajrFadeIn
+            : prev.fajrFadeIn,
+        prayerAutoSilentEnabled:
+          typeof parsed.prayerAutoSilentEnabled === 'boolean'
+            ? parsed.prayerAutoSilentEnabled
+            : prev.prayerAutoSilentEnabled,
+        prayerAutoSilentDelayMin:
+          parsed.prayerAutoSilentDelayMin === 5 ||
+          parsed.prayerAutoSilentDelayMin === 10 ||
+          parsed.prayerAutoSilentDelayMin === 15
+            ? parsed.prayerAutoSilentDelayMin
+            : prev.prayerAutoSilentDelayMin,
+        prayerAutoSilentDurationMin:
+          parsed.prayerAutoSilentDurationMin === 15 ||
+          parsed.prayerAutoSilentDurationMin === 20 ||
+          parsed.prayerAutoSilentDurationMin === 30 ||
+          parsed.prayerAutoSilentDurationMin === 45
+            ? parsed.prayerAutoSilentDurationMin
+            : prev.prayerAutoSilentDurationMin,
+      }));
+    } catch {}
+  }, []);
 
   // Hydrate persisted settings
   useEffect(() => {
-    AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
-      .then((raw) => {
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<AppSettings>;
-          setSettings((prev) => ({
-            ...prev,
-            ...parsed,
-            location: parsed.location ?? prev.location,
-            prayerAlerts: {
-              ...prev.prayerAlerts,
-              ...(parsed.prayerAlerts ?? {}),
-            },
-            prayerAdjustments: {
-              ...prev.prayerAdjustments,
-              ...(parsed.prayerAdjustments ?? {}),
-            },
-            tasbih: {
-              ...prev.tasbih,
-              ...(parsed.tasbih ?? {}),
-            },
-            bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : prev.bookmarks,
-            favoriteDuas: Array.isArray(parsed.favoriteDuas) ? parsed.favoriteDuas : prev.favoriteDuas,
-            ayahNotes:
-              parsed.ayahNotes && typeof parsed.ayahNotes === 'object'
-                ? parsed.ayahNotes
-                : prev.ayahNotes,
-            customDuas: Array.isArray(parsed.customDuas) ? parsed.customDuas : prev.customDuas,
-            favoriteHadiths: Array.isArray(parsed.favoriteHadiths)
-              ? parsed.favoriteHadiths
-              : prev.favoriteHadiths,
-            showTajweedColors:
-              typeof parsed.showTajweedColors === 'boolean'
-                ? parsed.showTajweedColors
-                : prev.showTajweedColors,
-            showTransliteration:
-              typeof parsed.showTransliteration === 'boolean'
-                ? parsed.showTransliteration
-                : prev.showTransliteration,
-            hijriOffsetDays:
-              typeof parsed.hijriOffsetDays === 'number' &&
-              Number.isFinite(parsed.hijriOffsetDays)
-                ? Math.max(-2, Math.min(2, Math.round(parsed.hijriOffsetDays)))
-                : prev.hijriOffsetDays,
-            ramadanHomeMode:
-              parsed.ramadanHomeMode === 'auto' ||
-              parsed.ramadanHomeMode === 'show' ||
-              parsed.ramadanHomeMode === 'hide'
-                ? parsed.ramadanHomeMode
-                : prev.ramadanHomeMode,
-            duaCardOrder: Array.isArray(parsed.duaCardOrder)
-              ? parsed.duaCardOrder.filter((x): x is string => typeof x === 'string')
-              : prev.duaCardOrder,
-            homeQuickCardOrder: Array.isArray(parsed.homeQuickCardOrder)
-              ? parsed.homeQuickCardOrder.filter((x): x is string => typeof x === 'string')
-              : prev.homeQuickCardOrder,
-            homeSectionOrder: Array.isArray(parsed.homeSectionOrder)
-              ? parsed.homeSectionOrder.filter((x): x is string => typeof x === 'string')
-              : prev.homeSectionOrder,
-            adhanOverrideSilent:
-              typeof parsed.adhanOverrideSilent === 'boolean'
-                ? parsed.adhanOverrideSilent
-                : prev.adhanOverrideSilent,
-            fajrFadeIn:
-              typeof parsed.fajrFadeIn === 'boolean'
-                ? parsed.fajrFadeIn
-                : prev.fajrFadeIn,
-            prayerAutoSilentEnabled:
-              typeof parsed.prayerAutoSilentEnabled === 'boolean'
-                ? parsed.prayerAutoSilentEnabled
-                : prev.prayerAutoSilentEnabled,
-            prayerAutoSilentDelayMin:
-              parsed.prayerAutoSilentDelayMin === 5 ||
-              parsed.prayerAutoSilentDelayMin === 10 ||
-              parsed.prayerAutoSilentDelayMin === 15
-                ? parsed.prayerAutoSilentDelayMin
-                : prev.prayerAutoSilentDelayMin,
-            prayerAutoSilentDurationMin:
-              parsed.prayerAutoSilentDurationMin === 15 ||
-              parsed.prayerAutoSilentDurationMin === 20 ||
-              parsed.prayerAutoSilentDurationMin === 30 ||
-              parsed.prayerAutoSilentDurationMin === 45
-                ? parsed.prayerAutoSilentDurationMin
-                : prev.prayerAutoSilentDurationMin,
-          }));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setHydrated(true));
-  }, []);
+    reloadSettingsFromStorage().finally(() => setHydrated(true));
+  }, [reloadSettingsFromStorage]);
 
   // Persist on change after hydration
   useEffect(() => {
@@ -241,8 +252,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const rescheduleAdhanNotifications = useCallback(async () => {
     const result = await scheduleWeeklyAdhanNotifications(settingsRef.current);
     lastAutoScheduleRef.current = Date.now();
+    notificationPermissionRef.current = result.permissionGranted;
     setScheduledCount(result.scheduled);
     setNotificationPermission(result.permissionGranted);
+    if (Platform.OS === 'android' && isNativeAdhanAvailable()) {
+      canScheduleNativeExactAlarms()
+        .then((ok) => {
+          exactAlarmAllowedRef.current = ok;
+        })
+        .catch(() => {});
+    }
     return result;
   }, []);
 
@@ -252,28 +271,69 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       scheduleWeeklyAdhanNotifications(settingsRef.current)
         .then((res) => {
           lastAutoScheduleRef.current = Date.now();
+          notificationPermissionRef.current = res.permissionGranted;
           setScheduledCount(res.scheduled);
           setNotificationPermission(res.permissionGranted);
         })
         .catch(() => {});
+      if (Platform.OS === 'android' && isNativeAdhanAvailable()) {
+        canScheduleNativeExactAlarms()
+          .then((ok) => {
+            exactAlarmAllowedRef.current = ok;
+          })
+          .catch(() => {});
+      }
     }, 350);
     return () => clearTimeout(timer);
   }, [hydrated, scheduleKey]);
 
-  // Keep the 14-day rolling Adhan window topped up automatically whenever the app returns to foreground
+  // Refresh widgets and immediately re-arm alarms when permissions flip to allowed or after 6h
   useEffect(() => {
     if (!hydrated || Platform.OS === 'web') return;
     const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
-      if (Date.now() - lastAutoScheduleRef.current < SIX_HOURS_MS) return;
-      scheduleWeeklyAdhanNotifications(settingsRef.current)
-        .then((res) => {
-          lastAutoScheduleRef.current = Date.now();
-          setScheduledCount(res.scheduled);
-          setNotificationPermission(res.permissionGranted);
-        })
-        .catch(() => {});
+      const onNativeAndroid = Platform.OS === 'android' && isNativeAdhanAvailable();
+      if (onNativeAndroid) {
+        refreshNativeWidgets().catch(() => {});
+      }
+      const checkAndReschedule = async () => {
+        // Read-only check so returning from refusal dialog NEVER re-prompts on Android 13+
+        let notifNow: boolean | null = null;
+        try {
+          const perm = await Notifications.getPermissionsAsync();
+          notifNow = perm.granted;
+        } catch {}
+        const notifFlippedToAllowed =
+          notifNow === true && notificationPermissionRef.current !== true;
+        if (notifNow !== null) {
+          notificationPermissionRef.current = notifNow;
+          setNotificationPermission(notifNow);
+        }
+
+        let exactFlippedToAllowed = false;
+        if (onNativeAndroid) {
+          const exactNow = await canScheduleNativeExactAlarms().catch(() => null);
+          if (exactNow === true && exactAlarmAllowedRef.current === false) {
+            exactFlippedToAllowed = true;
+          }
+          exactAlarmAllowedRef.current = exactNow;
+        }
+
+        const needsReschedule =
+          notifFlippedToAllowed ||
+          exactFlippedToAllowed ||
+          (notifNow === true && Date.now() - lastAutoScheduleRef.current >= SIX_HOURS_MS);
+        if (!needsReschedule) return;
+        const res = await scheduleWeeklyAdhanNotifications(settingsRef.current, {
+          requestPermission: false,
+        });
+        lastAutoScheduleRef.current = Date.now();
+        notificationPermissionRef.current = res.permissionGranted;
+        setScheduledCount(res.scheduled);
+        setNotificationPermission(res.permissionGranted);
+      };
+      checkAndReschedule().catch(() => {});
     });
     return () => sub.remove();
   }, [hydrated]);
@@ -582,6 +642,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setPrayerAutoSilentDelayMin,
       setPrayerAutoSilentDurationMin,
       rescheduleAdhanNotifications,
+      reloadSettingsFromStorage,
     }),
     [
       settings,
@@ -628,6 +689,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setPrayerAutoSilentDelayMin,
       setPrayerAutoSilentDurationMin,
       rescheduleAdhanNotifications,
+      reloadSettingsFromStorage,
     ]
   );
 

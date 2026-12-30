@@ -47,7 +47,12 @@ export async function loadKhatamState(): Promise<KhatamState> {
       goalDays: typeof parsed.goalDays === 'number' && parsed.goalDays > 0 ? parsed.goalDays : 30,
       pagesRead: Math.max(
         0,
-        Math.min(KHATAM_TOTAL_PAGES, Math.max(parsed.pagesRead ?? 0, readPages.length))
+        Math.min(
+          KHATAM_TOTAL_PAGES,
+          typeof parsed.pagesRead === 'number' && Number.isFinite(parsed.pagesRead)
+            ? parsed.pagesRead
+            : readPages.length
+        )
       ),
       completedParas,
       readPages,

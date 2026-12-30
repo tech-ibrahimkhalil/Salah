@@ -1,9 +1,10 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Image,
   PanResponder,
   Platform,
@@ -31,7 +32,11 @@ import {
   formatGregorianDate,
   getHijriDate,
 } from '@/src/services/hijriService';
-import { isNativeAdhanAvailable } from '@/src/services/nativeAdhanService';
+import {
+  canUseNativeFullScreenIntent,
+  isNativeAdhanAvailable,
+  openNativeFullScreenIntentSettings,
+} from '@/src/services/nativeAdhanService';
 import {
   formatCountdown,
   formatPrayerTime,
@@ -124,6 +129,7 @@ function getSectionLabel(id: HomeSectionId, isBn: boolean): string {
 
 export default function SalahHomeScreen() {
   const { colors } = useAppTheme();
+  const isFocused = useIsFocused();
   const { t } = useAppStrings();
   const {
     settings,
@@ -136,6 +142,9 @@ export default function SalahHomeScreen() {
   const { getEntry, cyclePrayerLog, todaySummary } = useSalahLog();
 
   const [now, setNow] = useState(() => new Date());
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  const [lockScreenAlertMissing, setLockScreenAlertMissing] = useState(false);
+  const [lockScreenBannerDismissed, setLockScreenBannerDismissed] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
   const [extraTimesOpen, setExtraTimesOpen] = useState(false);
@@ -192,11 +201,43 @@ export default function SalahHomeScreen() {
 
   homeArrangeModeRef.current = homeArrangeMode;
 
-  // Live 1-second clock tick
   useEffect(() => {
+    if (!homeArrangeMode) {
+      ctrlPressedRef.current = false;
+      sectionTouchIdRef.current = null;
+      quickTouchIdRef.current = null;
+    }
+  }, [homeArrangeMode]);
+
+  // Track foreground state so 1s clock timer pauses in background
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Check Android 14+ Lock-Screen Full Alert permission for sideloaded APKs
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isNativeAdhanAvailable() || !appActive) return;
+    let alive = true;
+    canUseNativeFullScreenIntent()
+      .then((ok) => {
+        if (alive) setLockScreenAlertMissing(ok === false);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [appActive, isFocused]);
+
+  // Live 1-second clock tick (only while Home is focused and app is foregrounded)
+  useEffect(() => {
+    if (!isFocused || !appActive) return;
+    setNow(new Date());
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [isFocused, appActive]);
 
   const todayKey = useMemo(
     () => formatDateKey(now),
@@ -772,6 +813,7 @@ export default function SalahHomeScreen() {
           setPickedSectionId(null);
           setDraggingQuickCardId(cardId);
         },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_evt, g) => {
           const dq = dragQuickRef.current;
           if (!dq.active || !dq.id) return;
@@ -827,6 +869,7 @@ export default function SalahHomeScreen() {
           setPickedHomeCardId(null);
           setDraggingSectionId(sectionId);
         },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_evt, g) => {
           const ds = dragSectionRef.current;
           if (!ds.active || !ds.id) return;
@@ -1346,7 +1389,9 @@ export default function SalahHomeScreen() {
 
       case 'ramadan':
         return (
-          <View style={!homeArrangeMode ? { marginTop: 14 } : undefined}>
+          <View
+            pointerEvents={homeArrangeMode ? 'none' : 'auto'}
+            style={!homeArrangeMode ? { marginTop: 14 } : undefined}>
             <RamadanPanel
               showDuas={false}
               onHideFromHome={() => {
@@ -1498,6 +1543,9 @@ export default function SalahHomeScreen() {
                         setTimeout(() => {
                           ctrlPressedRef.current = false;
                         }, 60);
+                      }}
+                      onTouchCancel={() => {
+                        ctrlPressedRef.current = false;
                       }}
                       style={styles.quickCtrlWrap}>
                       <Pressable
@@ -1736,6 +1784,60 @@ export default function SalahHomeScreen() {
           </Pressable>
         </View>
 
+        {/* Android 14+ Lock-Screen Adhan Banner (shown only if disabled on sideloaded APK) */}
+        {lockScreenAlertMissing && !lockScreenBannerDismissed && !homeArrangeMode ? (
+          <View
+            style={[
+              styles.homeArrangeBar,
+              {
+                backgroundColor: colors.goldSoft,
+                borderColor: colors.goldBorder,
+              },
+            ]}>
+            <Ionicons name="phone-portrait-outline" size={16} color={colors.gold} />
+            <Text
+              style={{
+                flex: 1,
+                fontFamily: isBnOnly ? Fonts.banglaSemiBold : Fonts.semiBold,
+                fontSize: 11.5,
+                color: colors.text,
+              }}
+              numberOfLines={2}>
+              {isBnOnly
+                ? 'লক স্ক্রিনে আজান চালু করুন (Android 14+)'
+                : 'Enable Lock-Screen Adhan (Android 14+)'}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Pressable
+                onPress={() => {
+                  openNativeFullScreenIntentSettings().catch(() => {});
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Enable Lock-Screen Adhan permission"
+                style={[
+                  styles.quickArrangeBtn,
+                  { backgroundColor: colors.primary, borderColor: colors.primary },
+                ]}>
+                <Text
+                  style={{
+                    fontFamily: isBnOnly ? Fonts.banglaSemiBold : Fonts.bold,
+                    fontSize: 10.5,
+                    color: '#FAF6EE',
+                  }}>
+                  {isBnOnly ? 'চালু করুন' : 'Allow'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setLockScreenBannerDismissed(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss lock-screen banner">
+                <Ionicons name="close" size={16} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         {/* Unified Home Arrange Mode Bar */}
         {homeArrangeMode ? (
           <View
@@ -1916,6 +2018,9 @@ export default function SalahHomeScreen() {
                         setTimeout(() => {
                           ctrlPressedRef.current = false;
                         }, 60);
+                      }}
+                      onTouchCancel={() => {
+                        ctrlPressedRef.current = false;
                       }}
                       style={styles.sectionCtrlGroup}>
                       <Pressable

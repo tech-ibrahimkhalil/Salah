@@ -10,6 +10,7 @@ const THEME_STORAGE_KEY = '@noor_salah_theme_mode';
 interface ThemeContextValue {
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
+  reloadThemeFromStorage: () => Promise<void>;
   colors: ThemeColors;
   isDark: boolean;
 }
@@ -20,15 +21,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
 
-  useEffect(() => {
-    AsyncStorage.getItem(THEME_STORAGE_KEY)
-      .then((saved) => {
-        if (saved === 'light' || saved === 'dark' || saved === 'system') {
-          setThemeModeState(saved);
-        }
-      })
-      .catch(() => {});
+  const reloadThemeFromStorage = useCallback(async () => {
+    try {
+      const saved = await AsyncStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        setThemeModeState(saved);
+      }
+    } catch {}
   }, []);
+
+  useEffect(() => {
+    reloadThemeFromStorage();
+  }, [reloadThemeFromStorage]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);
@@ -42,10 +46,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       themeMode,
       setThemeMode,
+      reloadThemeFromStorage,
       colors: isDark ? DarkTheme : LightTheme,
       isDark,
     }),
-    [themeMode, setThemeMode, isDark]
+    [themeMode, setThemeMode, reloadThemeFromStorage, isDark]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

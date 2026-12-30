@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -34,6 +36,13 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
   const [manualCity, setManualCity] = useState('');
   const [manualLat, setManualLat] = useState(String(settings.location.latitude));
   const [manualLon, setManualLon] = useState(String(settings.location.longitude));
+
+  useEffect(() => {
+    if (!visible) return;
+    setManualLat(String(settings.location.latitude));
+    setManualLon(String(settings.location.longitude));
+    setGpsError(null);
+  }, [visible, settings.location.latitude, settings.location.longitude]);
 
   const filteredCities = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,12 +101,25 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
   };
 
   const handleApplyManual = () => {
-    const lat = Number.parseFloat(manualLat);
-    const lon = Number.parseFloat(manualLon);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    const coordPattern = /^[-+]?\d+(?:\.\d+)?$/;
+    const latStr = manualLat.trim();
+    const lonStr = manualLon.trim();
+    const lat = Number(latStr);
+    const lon = Number(lonStr);
+    if (
+      !coordPattern.test(latStr) ||
+      !coordPattern.test(lonStr) ||
+      !Number.isFinite(lat) ||
+      lat < -90 ||
+      lat > 90 ||
+      !Number.isFinite(lon) ||
+      lon < -180 ||
+      lon > 180
+    ) {
       setGpsError('Enter valid latitude (-90 to 90) and longitude (-180 to 180).');
       return;
     }
+    setGpsError(null);
     setLocation({
       city: manualCity.trim() || 'Custom Location',
       country: `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`,
@@ -111,6 +133,9 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <ScreenContainer includeBottom style={[styles.container, { backgroundColor: colors.background }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View>
             <Text style={[styles.title, { color: colors.text }]}>Prayer Location</Text>
@@ -202,7 +227,7 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
                   value={manualLat}
                   onChangeText={setManualLat}
                   placeholder="Latitude"
-                  keyboardType="numeric"
+                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
                   placeholderTextColor={colors.textMuted}
                   style={[styles.manualInput, { flex: 1, color: colors.text, borderColor: colors.border }]}
                 />
@@ -210,7 +235,7 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
                   value={manualLon}
                   onChangeText={setManualLon}
                   placeholder="Longitude"
-                  keyboardType="numeric"
+                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
                   placeholderTextColor={colors.textMuted}
                   style={[styles.manualInput, { flex: 1, color: colors.text, borderColor: colors.border }]}
                 />
@@ -258,6 +283,7 @@ export function LocationPickerModal({ visible, onClose }: LocationPickerModalPro
             );
           }}
         />
+        </KeyboardAvoidingView>
       </ScreenContainer>
     </Modal>
   );
